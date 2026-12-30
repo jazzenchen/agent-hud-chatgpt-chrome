@@ -28,6 +28,8 @@
 
     // Standard ChatGPT selectors (/, /c/<id>, /g/<gptId>)
     chatComposerInput: [
+      '.ProseMirror[contenteditable="true"][role="textbox"]',
+      'div[contenteditable="true"][role="textbox"]',
       "#prompt-textarea",
       'div.ProseMirror[contenteditable="true"]',
       '[contenteditable="true"][role="textbox"]',
@@ -69,11 +71,35 @@
   const discoveredSidebarSessions = new Set();
   const downloadedMediaKeys = new Set();
 
+  function isElementVisible(el) {
+    if (!el || !el.isConnected) {
+      return false;
+    }
+    const style = getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
+      return false;
+    }
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+
   function queryFirst(selectors, root = document) {
     for (const sel of selectors) {
       const el = root.querySelector(sel);
       if (el) {
         return el;
+      }
+    }
+    return null;
+  }
+
+  function queryFirstVisible(selectors, root = document) {
+    for (const sel of selectors) {
+      const els = root.querySelectorAll(sel);
+      for (const el of els) {
+        if (isElementVisible(el)) {
+          return el;
+        }
       }
     }
     return null;
@@ -158,16 +184,10 @@
   }
 
   function getComposerInput() {
-    if (isDotsRoute()) {
-      return (
-        queryFirst(SELECTORS.dotComposerInput) ||
-        queryFirst(SELECTORS.chatComposerInput)
-      );
-    }
-    return (
-      queryFirst(SELECTORS.chatComposerInput) ||
-      queryFirst(SELECTORS.dotComposerInput)
-    );
+    const ordered = isDotsRoute()
+      ? [...SELECTORS.dotComposerInput, ...SELECTORS.chatComposerInput]
+      : [...SELECTORS.chatComposerInput, ...SELECTORS.dotComposerInput];
+    return queryFirstVisible(ordered) || queryFirst(ordered);
   }
 
   function getSendButton() {
@@ -860,12 +880,12 @@
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
       const el = getComposerInput();
-      if (el && el.offsetParent !== null) {
+      if (el && isElementVisible(el)) {
         return el;
       }
       await sleep(100);
     }
-    return null;
+    return getComposerInput();
   }
 
   function setComposerValue(el, text) {
