@@ -76,11 +76,16 @@ function renderSessions(sessions) {
 function renderStatus(state) {
   const nativeState = state?.nativeState || "disconnected";
   const hudConnected = Boolean(state?.hudConnected);
+  const hudEnabled = Boolean(state?.hudEnabled ?? hudConnected);
+  const activeHost = state?.activeHost || "";
 
   statusPill.className = "pill";
-  if (nativeState === "connected" && hudConnected) {
+  if (nativeState === "connected" && hudConnected && hudEnabled) {
     statusPill.classList.add("pill-connected");
     statusPill.textContent = "Connected";
+  } else if (nativeState === "connected" && hudConnected) {
+    statusPill.classList.add("pill-connecting");
+    statusPill.textContent = "Pending Enable";
   } else if (nativeState === "connected") {
     statusPill.classList.add("pill-connecting");
     statusPill.textContent = "Host Only";
@@ -92,8 +97,14 @@ function renderStatus(state) {
     statusPill.textContent = "Disconnected";
   }
 
-  nativeStatusEl.textContent = nativeState;
-  hudStatusEl.textContent = hudConnected ? "Connected (custom-bridge.sock)" : "Fallback / Waiting";
+  nativeStatusEl.textContent = activeHost ? `${nativeState} (${activeHost})` : nativeState;
+  if (hudConnected && hudEnabled) {
+    hudStatusEl.textContent = "Connected & Enabled";
+  } else if (hudConnected) {
+    hudStatusEl.textContent = "Discovered — Enable in Settings";
+  } else {
+    hudStatusEl.textContent = "Waiting for Agent HUD";
+  }
   eventCountEl.textContent = String(state?.eventCount || 0);
 
   if (state?.lastError) {

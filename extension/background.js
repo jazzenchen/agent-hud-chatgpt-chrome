@@ -1,16 +1,55 @@
-const NATIVE_HOST_NAME = "app.agenthud.dots";
+const PRIMARY_HOST_NAME = "app.agenthud.bridge";
+const FALLBACK_HOST_NAME = "app.agenthud.dots";
 const RECONNECT_ALARM = "dots-native-reconnect";
+
+const AGENT_ID = "custom-dots";
+const AGENT_NAME = "ChatGPT Dots";
+const PROTOCOL_VERSION = 1;
+const CAPABILITIES = {
+  send: true,
+  start: true,
+  interrupt: true,
+  focus: true,
+  quota: false,
+};
+
 const DEFAULT_STORAGE = {
   nativeState: "disconnected",
+  activeHost: "",
   hudConnected: false,
+  hudEnabled: false,
+  helloAcked: false,
   lastError: "",
   eventCount: 0,
   sessions: {},
 };
 
-// Non-serializable runtime handle; all app/session state lives in chrome.storage.session.
+// Non-serializable runtime handles; all persistent state lives in chrome.storage.session.
 let nativePort = null;
 const pendingPings = new Map();
+
+function detectBrowserName() {
+  const ua = navigator.userAgent || "";
+  if (/Edg\//.test(ua)) return "Edge";
+  if (/Brave/i.test(ua)) return "Brave";
+  if (/Vivaldi/i.test(ua)) return "Vivaldi";
+  if (/OPR\//.test(ua)) return "Opera";
+  if (/Arc\//.test(ua)) return "Arc";
+  if (/Chrome\//.test(ua)) return "Chrome";
+  return "Chromium";
+}
+
+function buildHelloPayload() {
+  return {
+    type: "hello",
+    agent_id: AGENT_ID,
+    name: AGENT_NAME,
+    version: PROTOCOL_VERSION,
+    browser: detectBrowserName(),
+    extension_id: chrome.runtime.id,
+    capabilities: CAPABILITIES,
+  };
+}
 
 async function getState() {
   const stored = await chrome.storage.session.get(Object.keys(DEFAULT_STORAGE));
@@ -21,11 +60,14 @@ async function patchState(patch) {
   await chrome.storage.session.set(patch);
 }
 
-async function updateBadge(nativeState, hudConnected) {
+async function updateBadge(nativeState, hudConnected, hudEnabled) {
   try {
-    if (nativeState === "connected" && hudConnected) {
+    if (nativeState === "connected" && hudConnected && hudEnabled) {
       await chrome.action.setBadgeText({ text: "ON" });
       await chrome.action.setBadgeBackgroundColor({ color: "#10a37f" });
+    } else if (nativeState === "connected" && hudConnected) {
+      await chrome.action.setBadgeText({ text: "NEW" });
+      await chrome.action.setBadgeBackgroundColor({ color: "#d29922" });
     } else if (nativeState === "connected") {
       await chrome.action.setBadgeText({ text: "…" });
       await chrome.action.setBadgeBackgroundColor({ color: "#d29922" });
@@ -57,15 +99,24 @@ function sendToNative(message) {
   }
 }
 
-async function ensureNativeConnected() {
-  if (nativePort) {
-    return true;
+function resolvePendingPings(result) {
+  for (const [id, resolver] of pendingPings.entries()) {
+    pendingPings.delete(id);
+    resolver(result);
   }
-  await patchState({ nativeState: "connecting", lastError: "" });
-  await updateBadge("connecting", false);
+}
+
+async function connectHost(hostName, allowFallback) {
+  await patchState({
+    nativeState: "connecting",
+    activeHost: hostName,
+    helloAcked: false,
+    lastError: "",
+  });
+  await updateBadge("connecting", false, false);
 
   try {
-    const port = chrome.runtime.connectNative(NATIVE_HOST_NAME);
+    const port = chrome.runtime.connectNative(hostName);
     nativePort = port;
 
     port.onMessage.addListener((msg) => {
@@ -73,39 +124,73 @@ async function ensureNativeConnected() {
     });
 
     port.onDisconnect.addListener(() => {
-      const errMsg = chrome.runtime.lastError?.message || "Native host disconnected";
-      nativePort = null;
-      for (const [id, resolver] of pendingPings.entries()) {
-        resolver({ ok: false, error: errMsg });
-        pendingPings.delete(id);
+      const errMsg = chrome.runtime.lastError?.message || `Native host (${hostName}) disconnected`;
+      if (nativePort === port) {
+        nativePort = null;
       }
+
       void (async () => {
+        const state = await getState();
+        const shouldFallback =
+          allowFallback && hostName === PRIMARY_HOST_NAME && !state.helloAcked;
+        if (shouldFallback) {
+          await connectHost(FALLBACK_HOST_NAME, false);
+          return;
+        }
+
+        resolvePendingPings({ ok: false, error: errMsg });
         await patchState({
           nativeState: "disconnected",
+          activeHost: "",
           hudConnected: false,
+          hudEnabled: false,
+          helloAcked: false,
           lastError: errMsg,
         });
-        await updateBadge("disconnected", false);
+        await updateBadge("disconnected", false, false);
         await scheduleReconnect(0.25);
       })();
     });
 
-    await patchState({ nativeState: "connected", lastError: "" });
-    await updateBadge("connected", false);
-    sendToNative({ type: "bridge.hello", source: "extension", version: 1 });
+    await patchState({
+      nativeState: "connected",
+      activeHost: hostName,
+      lastError: "",
+    });
+    await updateBadge("connected", false, false);
+
+    if (hostName === PRIMARY_HOST_NAME) {
+      sendToNative(buildHelloPayload());
+    } else {
+      sendToNative({ type: "bridge.hello", source: "extension", version: PROTOCOL_VERSION });
+    }
     return true;
   } catch (err) {
     nativePort = null;
+    if (allowFallback && hostName === PRIMARY_HOST_NAME) {
+      return await connectHost(FALLBACK_HOST_NAME, false);
+    }
+
     const message = err?.message || String(err);
     await patchState({
       nativeState: "disconnected",
+      activeHost: "",
       hudConnected: false,
+      hudEnabled: false,
+      helloAcked: false,
       lastError: message,
     });
-    await updateBadge("disconnected", false);
+    await updateBadge("disconnected", false, false);
     await scheduleReconnect(0.5);
     return false;
   }
+}
+
+async function ensureNativeConnected() {
+  if (nativePort) {
+    return true;
+  }
+  return await connectHost(PRIMARY_HOST_NAME, true);
 }
 
 async function findTargetTab(sessionId) {
@@ -259,25 +344,50 @@ async function handleNativeMessage(msg) {
     return;
   }
 
-  if (msg.type === "bridge.status") {
-    const hudConnected = Boolean(msg.hudConnected);
+  if (msg.type === "hello_ack") {
+    const hudConnected = Boolean(msg.ok);
+    const hudEnabled = Boolean(msg.enabled ?? msg.ok);
     await patchState({
       nativeState: "connected",
       hudConnected,
+      hudEnabled,
+      helloAcked: true,
+      lastError: hudConnected ? "" : (msg.error || "Agent HUD rejected bridge hello"),
+    });
+    await updateBadge("connected", hudConnected, hudEnabled);
+    resolvePendingPings({ ok: hudConnected, hudConnected, hudEnabled });
+    return;
+  }
+
+  if (msg.type === "bridge.status") {
+    const hudConnected = Boolean(msg.hudConnected);
+    const hudEnabled = Boolean(msg.hudEnabled ?? hudConnected);
+    await patchState({
+      nativeState: "connected",
+      hudConnected,
+      hudEnabled,
+      helloAcked: true,
       lastError: msg.error || "",
     });
-    await updateBadge("connected", hudConnected);
+    await updateBadge("connected", hudConnected, hudEnabled);
     return;
   }
 
   if (msg.type === "bridge.pong") {
     const hudConnected = Boolean(msg.hudConnected);
-    await patchState({ nativeState: "connected", hudConnected, lastError: "" });
-    await updateBadge("connected", hudConnected);
+    const hudEnabled = Boolean(msg.hudEnabled ?? hudConnected);
+    await patchState({
+      nativeState: "connected",
+      hudConnected,
+      hudEnabled,
+      helloAcked: true,
+      lastError: "",
+    });
+    await updateBadge("connected", hudConnected, hudEnabled);
     const resolver = pendingPings.get(msg.id);
     if (resolver) {
       pendingPings.delete(msg.id);
-      resolver({ ok: true, hudConnected });
+      resolver({ ok: true, hudConnected, hudEnabled });
     }
     return;
   }
@@ -309,7 +419,7 @@ async function recordAndForwardEvent(tabId, event, meta = {}) {
     sessions[tabKey] = {
       tabId,
       sessionId: event.session_id,
-      title: event.title || meta.title || prev.title || "ChatGPT Dot",
+      title: event.title || meta.title || prev.title || AGENT_NAME,
       url: meta.url || prev.url || "",
       state: sessionState,
       updatedAt: Date.now(),
@@ -331,7 +441,9 @@ async function pingNativeHost() {
     return { ok: false, error: state.lastError || "Native host unavailable" };
   }
 
+  const state = await getState();
   const id = `ping_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
   return await new Promise((resolve) => {
     const timer = setTimeout(() => {
       if (pendingPings.has(id)) {
@@ -345,7 +457,12 @@ async function pingNativeHost() {
       resolve(result);
     });
 
-    if (!sendToNative({ type: "bridge.ping", id })) {
+    const payload =
+      state.activeHost === PRIMARY_HOST_NAME
+        ? buildHelloPayload()
+        : { type: "bridge.ping", id };
+
+    if (!sendToNative(payload)) {
       clearTimeout(timer);
       pendingPings.delete(id);
       resolve({ ok: false, error: "Failed to post ping to native host" });
@@ -426,7 +543,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sessions[String(tabId)] = {
           tabId,
           sessionId: message.sessionId,
-          title: message.title || sender.tab?.title || "ChatGPT Dot",
+          title: message.title || sender.tab?.title || AGENT_NAME,
           url: message.url || sender.tab?.url || "",
           state: message.state || "idle",
           updatedAt: Date.now(),

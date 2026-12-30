@@ -12,12 +12,11 @@ Manifest V3 Chrome Extension + zero-dependency Node.js Native Messaging bridge t
 ChatGPT Dots Tab (https://chatgpt.com/dots/<id>)
   ↕ chrome.runtime messaging
 Extension Service Worker (extension/background.js)
-  ↕ Chrome Native Messaging (stdio, 4-byte LE length-prefixed JSON)
-Native Host Bridge (host/bridge.mjs, Node.js >= 20, zero dependencies)
-  ↕ NDJSON over Unix Domain Socket (<data_dir>/custom-bridge.sock)
-Agent HUD (custom-dots)
-  ↳ Fallback: ~/.agent-hud/bin/agent-hud hook custom-dots (upstream events)
-  ↳ Local CLI: ~/.agent-hud/bridges/dots-ctl.sock (scripts/ctl.mjs)
+  ↕ Chrome Native Messaging (unified built-in host: app.agenthud.bridge)
+Agent HUD Built-in Bridge Relay → <data_dir>/custom-bridge.sock (custom-dots)
+
+  ↳ Legacy fallback: app.agenthud.dots (host/bridge.mjs, Node.js >= 20)
+    ↳ Local CLI: ~/.agent-hud/bridges/dots-ctl.sock (scripts/ctl.mjs)
 ```
 
 ---
@@ -25,24 +24,26 @@ Agent HUD (custom-dots)
 ## Requirements / 环境要求
 
 - Google Chrome (or Chromium-based browser)
-- Node.js `>= 20`
-- Agent HUD with custom agent support (`custom-agents.json` / `custom-bridge.sock`)
+- Agent HUD with built-in `app.agenthud.bridge` support (no Node.js or terminal script needed!)
+- *(Optional, legacy fallback only)* Node.js `>= 20` if using `scripts/install.sh` / `host/bridge.mjs`
 
 ---
 
-## Installation / 安装步骤
-
-### 1. Load Unpacked Extension / 加载扩展
+## Installation (Zero-Config Auto-Discovery) / 零配置安装
 
 1. Open `chrome://extensions` in Chrome.
 2. Enable **Developer mode** (开发者模式).
 3. Click **Load unpacked** (加载已解压的扩展程序) and select the `extension/` directory in this repository.
-4. Copy the generated 32-character **Extension ID**.
+   - The extension uses a deterministic manifest `key` (Extension ID: `gmhcfccihngfkpdeacamkohmhlffgjpc`) and automatically connects to Agent HUD's built-in `app.agenthud.bridge` Native Messaging host.
+4. Open **Agent HUD → Settings → Experimental → Custom agents** (设置 → 实验性功能 → 自定义 Agent).
+5. **ChatGPT Dots** will appear automatically under connected browser extensions — click **Enable** (启用) with one click.
 
-### 2. Install Native Messaging Host & Register `custom-dots` / 安装本地桥接并注册
+### Legacy / Standalone Node.js Bridge Fallback (Optional) / 备用独立桥接脚本
+
+If you are running an older Agent HUD build without built-in `app.agenthud.bridge`, or want to use `scripts/ctl.mjs` directly via `~/.agent-hud/bridges/dots-ctl.sock`, you can still install the standalone Node.js host:
 
 ```bash
-./scripts/install.sh <YOUR_CHROME_EXTENSION_ID>
+./scripts/install.sh gmhcfccihngfkpdeacamkohmhlffgjpc
 ```
 
 This script:
