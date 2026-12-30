@@ -46,8 +46,8 @@ Agent HUD (custom-dots)
 ```
 
 This script:
-- Marks `host/bridge.mjs` as executable.
-- Writes `app.agenthud.dots.json` into Chrome's `NativeMessagingHosts` directory.
+- Resolves your `node` binary (>= 20) and generates an executable `host/run-bridge.sh` wrapper (so Chrome's minimal macOS `PATH` always finds Node).
+- Writes `app.agenthud.dots.json` into Chrome's `NativeMessagingHosts` directory pointing to `host/run-bridge.sh`.
 - Registers `"custom-dots": "ChatGPT Dots"` in Agent HUD's `custom-agents.json` (preserving existing entries).
 
 Reload the extension once in `chrome://extensions` after running `install.sh`.

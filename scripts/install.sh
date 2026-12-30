@@ -4,6 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 HOST_SCRIPT="${REPO_ROOT}/host/bridge.mjs"
+WRAPPER_SCRIPT="${REPO_ROOT}/host/run-bridge.sh"
 HOST_NAME="app.agenthud.dots"
 AGENT_ID="custom-dots"
 AGENT_NAME="ChatGPT Dots"
@@ -28,7 +29,26 @@ if [[ ! -f "${HOST_SCRIPT}" ]]; then
   exit 1
 fi
 
+NODE_BIN="$(command -v node || true)"
+if [[ -z "${NODE_BIN}" || ! -x "${NODE_BIN}" ]]; then
+  echo "Error: Node.js (>= 20) is required and must be on PATH." >&2
+  exit 1
+fi
+
+NODE_MAJOR="$("${NODE_BIN}" -p 'Number(process.versions.node.split(".")[0])')"
+if [[ "${NODE_MAJOR}" -lt 20 ]]; then
+  echo "Error: Node.js >= 20 is required (found v${NODE_MAJOR} at ${NODE_BIN})." >&2
+  exit 1
+fi
+
 chmod +x "${HOST_SCRIPT}"
+
+cat > "${WRAPPER_SCRIPT}" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+exec "${NODE_BIN}" "${HOST_SCRIPT}" "\$@"
+EOF
+chmod +x "${WRAPPER_SCRIPT}"
 
 OS_NAME="$(uname -s)"
 if [[ -n "${CHROME_NMH_DIR:-}" ]]; then
@@ -49,7 +69,7 @@ cat > "${MANIFEST_PATH}" <<EOF
 {
   "name": "${HOST_NAME}",
   "description": "Agent HUD Native Messaging bridge for ChatGPT Dots",
-  "path": "${HOST_SCRIPT}",
+  "path": "${WRAPPER_SCRIPT}",
   "type": "stdio",
   "allowed_origins": [
     "chrome-extension://${EXT_ID}/"
@@ -57,6 +77,7 @@ cat > "${MANIFEST_PATH}" <<EOF
 }
 EOF
 
+echo "Generated Native Messaging wrapper: ${WRAPPER_SCRIPT} (using ${NODE_BIN})"
 echo "Installed Native Messaging host manifest: ${MANIFEST_PATH}"
 
 # Locate Agent HUD data directory and register custom-dots in custom-agents.json if missing.
