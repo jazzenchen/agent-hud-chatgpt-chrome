@@ -1,9 +1,10 @@
 const PRIMARY_HOST_NAME = "app.agenthud.bridge";
 const FALLBACK_HOST_NAME = "app.agenthud.dots";
 const RECONNECT_ALARM = "dots-native-reconnect";
+const CONTENT_SCRIPT_FILE = "content/dots-adapter.js";
 
-const AGENT_ID = "custom-dots";
-const AGENT_NAME = "ChatGPT Dots";
+const AGENT_ID = "custom-chatgpt";
+const AGENT_NAME = "ChatGPT";
 const PROTOCOL_VERSION = 1;
 const CAPABILITIES = {
   send: true,
@@ -225,6 +226,34 @@ async function ensureNativeConnected() {
   return await connectHost(PRIMARY_HOST_NAME, true);
 }
 
+function isMissingReceiverError(err) {
+  const msg = String(err?.message || err || "");
+  return (
+    msg.includes("Receiving end does not exist") ||
+    msg.includes("Could not establish connection")
+  );
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function sendMessageWithAutoInject(tabId, payload) {
+  try {
+    return await chrome.tabs.sendMessage(tabId, payload);
+  } catch (err) {
+    if (!isMissingReceiverError(err)) {
+      throw err;
+    }
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: [CONTENT_SCRIPT_FILE],
+    });
+    await sleep(100);
+    return await chrome.tabs.sendMessage(tabId, payload);
+  }
+}
+
 async function findTargetTab(sessionId) {
   const { sessions } = await getState();
   if (sessionId) {
@@ -242,30 +271,40 @@ async function findTargetTab(sessionId) {
     }
   }
 
-  const tabs = await chrome.tabs.query({ url: ["https://chatgpt.com/dots*"] });
-  if (tabs.length > 0) {
-    const active = tabs.find((t) => t.active);
-    return active || tabs[0];
-  }
-
   const allChatGptTabs = await chrome.tabs.query({ url: ["https://chatgpt.com/*"] });
-  if (allChatGptTabs.length > 0) {
-    return allChatGptTabs.find((t) => t.active) || allChatGptTabs[0];
+  if (allChatGptTabs.length === 0) {
+    return null;
   }
 
-  return null;
+  if (sessionId) {
+    const urlMatch = allChatGptTabs.find((t) => (t.url || "").includes(sessionId));
+    if (urlMatch) {
+      return urlMatch;
+    }
+  }
+
+  const active = allChatGptTabs.find((t) => t.active);
+  if (active) {
+    return active;
+  }
+
+  const conversationTab = allChatGptTabs.find((t) => /chatgpt\.com\/(dots|c|g)\//.test(t.url || ""));
+  return conversationTab || allChatGptTabs[0];
 }
 
 async function focusTab(tab) {
   if (!tab || tab.id === undefined) {
-    return { ok: false, error: "No ChatGPT Dots tab found" };
+    return { ok: false, error: "No ChatGPT tab found" };
   }
   if (tab.windowId !== undefined) {
     await chrome.windows.update(tab.windowId, { focused: true });
   }
   await chrome.tabs.update(tab.id, { active: true });
   try {
-    await chrome.tabs.sendMessage(tab.id, { type: "dots.command", command: { action: "focus" } });
+    await sendMessageWithAutoInject(tab.id, {
+      type: "dots.command",
+      command: { action: "focus" },
+    });
   } catch {
     // Content script focus is best-effort after Chrome activates the tab.
   }
@@ -282,14 +321,14 @@ async function dispatchCommandToTab(cmd) {
       id: cmdId,
       ok: false,
       session_id: cmd?.session_id || "",
-      error: "ChatGPT Dots does not expose quota telemetry",
+      error: "ChatGPT does not expose quota telemetry",
     };
   }
 
   if (action === "start_session") {
     let tab = await findTargetTab(null);
     if (!tab) {
-      tab = await chrome.tabs.create({ url: "https://chatgpt.com/dots", active: true });
+      tab = await chrome.tabs.create({ url: "https://chatgpt.com/", active: true });
       return {
         type: "command_result",
         id: cmdId,
@@ -304,7 +343,7 @@ async function dispatchCommandToTab(cmd) {
     await chrome.tabs.update(tab.id, { active: true });
 
     try {
-      const res = await chrome.tabs.sendMessage(tab.id, {
+      const res = await sendMessageWithAutoInject(tab.id, {
         type: "dots.command",
         command: cmd,
       });
@@ -316,7 +355,7 @@ async function dispatchCommandToTab(cmd) {
         ...(res?.error ? { error: String(res.error) } : {}),
       };
     } catch {
-      await chrome.tabs.update(tab.id, { url: "https://chatgpt.com/dots" });
+      await chrome.tabs.update(tab.id, { url: "https://chatgpt.com/" });
       return {
         type: "command_result",
         id: cmdId,
@@ -333,7 +372,7 @@ async function dispatchCommandToTab(cmd) {
       id: cmdId,
       ok: false,
       session_id: cmd?.session_id || "",
-      error: "No matching ChatGPT Dots tab is open",
+      error: "No matching ChatGPT tab is open",
     };
   }
 
@@ -349,7 +388,7 @@ async function dispatchCommandToTab(cmd) {
   }
 
   try {
-    const res = await chrome.tabs.sendMessage(targetTab.id, {
+    const res = await sendMessageWithAutoInject(targetTab.id, {
       type: "dots.command",
       command: cmd,
     });
@@ -366,7 +405,7 @@ async function dispatchCommandToTab(cmd) {
       id: cmdId,
       ok: false,
       session_id: cmd?.session_id || "",
-      error: err?.message || "Failed to reach ChatGPT Dots content script",
+      error: err?.message || "Failed to reach ChatGPT content script",
     };
   }
 }

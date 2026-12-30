@@ -6,8 +6,8 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 HOST_SCRIPT="${REPO_ROOT}/host/bridge.mjs"
 WRAPPER_SCRIPT="${REPO_ROOT}/host/run-bridge.sh"
 HOST_NAME="app.agenthud.dots"
-AGENT_ID="custom-dots"
-AGENT_NAME="ChatGPT Dots"
+AGENT_ID="custom-chatgpt"
+AGENT_NAME="ChatGPT"
 
 EXT_ID="${1:-}"
 if [[ -z "${EXT_ID}" ]]; then

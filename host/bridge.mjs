@@ -6,8 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const AGENT_ID = "custom-dots";
-const AGENT_NAME = "ChatGPT Dots";
+const AGENT_ID = "custom-chatgpt";
+const AGENT_NAME = "ChatGPT";
 const PROTOCOL_VERSION = 1;
 const EXTENSION_ID = "gmhcfccihngfkpdeacamkohmhlffgjpc";
 const CAPABILITIES = {

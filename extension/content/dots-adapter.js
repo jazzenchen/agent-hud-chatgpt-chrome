@@ -5,35 +5,55 @@
   globalThis.__agentHudDotsAdapterInstalled = true;
 
   const SELECTORS = {
-    composerContainer: "[data-dot-composer]",
-    composerInput: [
+    // Dot-specific selectors (verified on live https://chatgpt.com/dots/<id>)
+    dotComposerContainer: "[data-dot-composer]",
+    dotComposerInput: [
       '[data-dot-composer] .ProseMirror[contenteditable="true"][role="textbox"]',
       '.ProseMirror[contenteditable="true"][role="textbox"][aria-label="Message"]',
-      '[contenteditable="true"][role="textbox"]',
+    ],
+    dotSendButton: [
+      '[data-dot-composer] button[aria-label="Send"]',
+      '[data-dot-composer] button[aria-label*="Send" i]',
+    ],
+    dotStopButton: [
+      '[data-dot-composer] button[aria-label*="Stop" i]',
+      '[data-dot-composer] button[aria-label*="Cancel" i]',
+    ],
+    dotTypingIndicator: '.typing-indicator[role="status"]',
+    dotWorkingIndicator: ".working-indicator",
+    dotMessageArticles: 'article[data-dot-message="true"], article.message-row',
+    dotRequestCard: '[data-dot-request-card="true"]',
+    dotRequestAction: '[data-dot-request-action="true"]',
+    dotHeaderControls: "[data-dot-header-controls]",
+
+    // Standard ChatGPT selectors (/, /c/<id>, /g/<gptId>)
+    chatComposerInput: [
       "#prompt-textarea",
+      'div.ProseMirror[contenteditable="true"]',
+      '[contenteditable="true"][role="textbox"]',
+      'textarea[data-id="root"]',
       "textarea",
     ],
-    sendButton: [
-      '[data-dot-composer] button[aria-label="Send"]',
+    chatSendButton: [
       'button[data-testid="send-button"]',
-      '[data-dot-composer] button[aria-label*="Send" i]',
+      'button[aria-label="Send prompt"]',
       'button[aria-label*="Send" i]',
-      'button[type="submit"]',
+      'form button[type="submit"]',
     ],
-    stopButton: [
-      '[data-dot-composer] button[aria-label*="Stop" i]',
+    chatStopButton: [
       'button[data-testid="stop-button"]',
+      'button[aria-label="Stop streaming"]',
       'button[aria-label*="Stop generating" i]',
       'button[aria-label*="Stop" i]',
       'button[aria-label*="Cancel" i]',
     ],
-    typingIndicator: '.typing-indicator[role="status"]',
-    workingIndicator: ".working-indicator",
-    messageArticles: 'article[data-dot-message="true"], article.message-row',
-    requestCard: '[data-dot-request-card="true"]',
-    requestAction: '[data-dot-request-action="true"]',
-    headerControls: "[data-dot-header-controls]",
-    newChatButton: 'header button[aria-label="New chat"]',
+    chatMessageNodes: '[data-message-author-role], article[data-testid^="conversation-turn-"]',
+    newChatButton: [
+      'a[data-testid="create-new-chat-button"]',
+      'button[data-testid="create-new-chat-button"]',
+      'header button[aria-label="New chat"]',
+      'button[aria-label="New chat"]',
+    ],
   };
 
   let currentSessionId = null;
@@ -72,16 +92,47 @@
     return pathname === "/dots" || pathname.startsWith("/dots/");
   }
 
+  function isSupportedChatGptRoute(pathname = location.pathname) {
+    if (isDotsRoute(pathname)) return true;
+    if (pathname === "/" || pathname === "") return true;
+    if (pathname.startsWith("/c/") || pathname.startsWith("/g/")) return true;
+    return false;
+  }
+
   function extractSessionId() {
-    const match = location.pathname.match(/^\/dots\/([^/?#]+)/);
-    if (match && match[1]) {
-      return sanitizeSessionId(decodeURIComponent(match[1]));
+    const pathname = location.pathname;
+
+    // 1. ChatGPT Dot route: /dots/<id>
+    const dotMatch = pathname.match(/^\/dots\/([^/?#]+)/);
+    if (dotMatch && dotMatch[1]) {
+      return sanitizeSessionId(decodeURIComponent(dotMatch[1]));
     }
-    const composer = document.querySelector(SELECTORS.composerContainer);
-    const attrVal = composer?.getAttribute("data-dot-composer");
-    if (attrVal && attrVal !== "true" && attrVal.length > 4) {
-      return sanitizeSessionId(attrVal);
+    if (isDotsRoute(pathname)) {
+      const composer = document.querySelector(SELECTORS.dotComposerContainer);
+      const attrVal = composer?.getAttribute("data-dot-composer");
+      if (attrVal && attrVal !== "true" && attrVal.length > 4) {
+        return sanitizeSessionId(attrVal);
+      }
+      return "dots-home";
     }
+
+    // 2. Standard ChatGPT conversation: /c/<id> or /g/<gptId>/c/<id>
+    const convMatch = pathname.match(/\/c\/([^/?#]+)/);
+    if (convMatch && convMatch[1]) {
+      return sanitizeSessionId(decodeURIComponent(convMatch[1]));
+    }
+
+    // 3. Custom GPT landing page: /g/<gptId>
+    const gptMatch = pathname.match(/^\/g\/([^/?#]+)/);
+    if (gptMatch && gptMatch[1]) {
+      return sanitizeSessionId(`gpt-${decodeURIComponent(gptMatch[1])}`);
+    }
+
+    // 4. Root new chat page: /
+    if (pathname === "/" || pathname === "") {
+      return "chatgpt-home";
+    }
+
     return null;
   }
 
@@ -90,71 +141,133 @@
     if (docTitle && docTitle !== "Dot" && docTitle !== "ChatGPT") {
       return docTitle.slice(0, 120);
     }
-    const header = document.querySelector(SELECTORS.headerControls);
-    const headerHeading = header?.querySelector("h1, h2, [role='heading']");
-    const headerText = (headerHeading?.textContent || "").trim();
-    if (headerText && headerText !== "Dot") {
-      return headerText.slice(0, 120);
+    if (isDotsRoute()) {
+      const header = document.querySelector(SELECTORS.dotHeaderControls);
+      const headerHeading = header?.querySelector("h1, h2, [role='heading']");
+      const headerText = (headerHeading?.textContent || "").trim();
+      if (headerText && headerText !== "Dot") {
+        return headerText.slice(0, 120);
+      }
+      const shortId = sessionId ? sessionId.slice(0, 8) : "";
+      return shortId && sessionId !== "dots-home" ? `ChatGPT Dot (${shortId})` : "ChatGPT Dot";
     }
     const shortId = sessionId ? sessionId.slice(0, 8) : "";
-    return shortId ? `ChatGPT Dot (${shortId})` : "ChatGPT Dot";
+    return shortId && sessionId !== "chatgpt-home" ? `ChatGPT (${shortId})` : "ChatGPT";
   }
 
-  function getMessageArticles() {
+  function getComposerInput() {
+    if (isDotsRoute()) {
+      return (
+        queryFirst(SELECTORS.dotComposerInput) ||
+        queryFirst(SELECTORS.chatComposerInput)
+      );
+    }
+    return (
+      queryFirst(SELECTORS.chatComposerInput) ||
+      queryFirst(SELECTORS.dotComposerInput)
+    );
+  }
+
+  function getSendButton() {
+    const candidates = isDotsRoute()
+      ? [...SELECTORS.dotSendButton, ...SELECTORS.chatSendButton]
+      : [...SELECTORS.chatSendButton, ...SELECTORS.dotSendButton];
+    return queryFirst(candidates);
+  }
+
+  function getStopButton() {
+    const candidates = isDotsRoute()
+      ? [...SELECTORS.dotStopButton, ...SELECTORS.chatStopButton]
+      : [...SELECTORS.chatStopButton, ...SELECTORS.dotStopButton];
+    return queryFirst(candidates);
+  }
+
+  function getMessageNodes() {
     const main = document.querySelector("main") || document.body;
     if (!main) {
       return [];
     }
-    return Array.from(main.querySelectorAll(SELECTORS.messageArticles));
+    if (isDotsRoute()) {
+      const dotNodes = Array.from(main.querySelectorAll(SELECTORS.dotMessageArticles));
+      if (dotNodes.length > 0) {
+        return dotNodes;
+      }
+    }
+    const roleNodes = Array.from(main.querySelectorAll("[data-message-author-role]"));
+    if (roleNodes.length > 0) {
+      return roleNodes;
+    }
+    return Array.from(main.querySelectorAll(SELECTORS.chatMessageNodes));
   }
 
-  function classifyArticle(article) {
-    const quoteAuthor = (article.getAttribute("data-dot-quote-author") || "").toLowerCase();
-    if (article.classList.contains("self") || quoteAuthor === "you" || quoteAuthor === "user") {
+  function classifyNode(node) {
+    const authorRole = (node.getAttribute("data-message-author-role") || "").toLowerCase();
+    if (authorRole === "user") return "user";
+    if (authorRole === "assistant") return "assistant";
+
+    const quoteAuthor = (node.getAttribute("data-dot-quote-author") || "").toLowerCase();
+    if (node.classList.contains("self") || quoteAuthor === "you" || quoteAuthor === "user") {
       return "user";
     }
+    if (quoteAuthor === "dot") {
+      return "assistant";
+    }
+
+    const nestedRole = node.querySelector("[data-message-author-role]")?.getAttribute("data-message-author-role");
+    if (nestedRole === "user") return "user";
     return "assistant";
   }
 
-  function getArticleKey(article, index) {
-    const msgId = article.getAttribute("data-message-id");
+  function getNodeKey(node, index) {
+    const msgId =
+      node.getAttribute("data-message-id") ||
+      node.querySelector("[data-message-id]")?.getAttribute("data-message-id") ||
+      node.getAttribute("data-testid");
     if (msgId) {
       return msgId;
     }
-    const role = classifyArticle(article);
-    const sample = (article.textContent || "").trim().slice(0, 64);
+    const role = classifyNode(node);
+    const sample = (node.textContent || "").trim().slice(0, 64);
     return `${role}:${index}:${sample}`;
   }
 
-  function extractArticleText(article) {
-    if (!article) {
+  function extractNodeText(node) {
+    if (!node) {
       return "";
     }
-    const raw = (article.innerText || article.textContent || "").trim();
+    const raw = (node.innerText || node.textContent || "").trim();
     return raw.slice(0, 4000);
   }
 
   function detectStreaming() {
-    const typing = document.querySelector(SELECTORS.typingIndicator);
-    if (typing && typing.getAttribute("data-visible") === "true") {
-      return true;
+    if (isDotsRoute()) {
+      const typing = document.querySelector(SELECTORS.dotTypingIndicator);
+      if (typing && typing.getAttribute("data-visible") === "true") {
+        return true;
+      }
+      const working = document.querySelector(SELECTORS.dotWorkingIndicator);
+      if (working && working.getAttribute("data-visible") === "true") {
+        return true;
+      }
     }
-    const working = document.querySelector(SELECTORS.workingIndicator);
-    if (working && working.getAttribute("data-visible") === "true") {
-      return true;
-    }
-    const stopBtn = queryFirst(SELECTORS.stopButton);
+    const stopBtn = getStopButton();
     if (stopBtn && stopBtn.offsetParent !== null && !stopBtn.disabled) {
+      return true;
+    }
+    if (document.querySelector(".result-streaming")) {
       return true;
     }
     return false;
   }
 
   function detectWaitingCard() {
-    const cards = Array.from(document.querySelectorAll(SELECTORS.requestCard));
+    if (!isDotsRoute()) {
+      return null;
+    }
+    const cards = Array.from(document.querySelectorAll(SELECTORS.dotRequestCard));
     for (let i = cards.length - 1; i >= 0; i -= 1) {
       const card = cards[i];
-      const actions = Array.from(card.querySelectorAll(SELECTORS.requestAction)).filter(
+      const actions = Array.from(card.querySelectorAll(SELECTORS.dotRequestAction)).filter(
         (btn) => !btn.disabled && btn.offsetParent !== null
       );
       if (actions.length > 0) {
@@ -169,7 +282,7 @@
           message:
             labels.length > 0
               ? `Waiting for action: ${labels.join(" / ")}`
-              : "Waiting for user action in ChatGPT Dots",
+              : "Waiting for user action in ChatGPT Dot",
         };
       }
     }
@@ -204,12 +317,12 @@
   }
 
   function snapshotExistingMessages() {
-    const articles = getMessageArticles();
+    const nodes = getMessageNodes();
     lastUserMessageKey = null;
     lastAssistantMessageKey = null;
-    for (let i = 0; i < articles.length; i += 1) {
-      const role = classifyArticle(articles[i]);
-      const key = getArticleKey(articles[i], i);
+    for (let i = 0; i < nodes.length; i += 1) {
+      const role = classifyNode(nodes[i]);
+      const key = getNodeKey(nodes[i], i);
       if (role === "user") {
         lastUserMessageKey = key;
       } else {
@@ -254,7 +367,7 @@
       lastObservedUrl = location.href;
     }
 
-    if (!isDotsRoute()) {
+    if (!isSupportedChatGptRoute()) {
       if (currentSessionId) {
         await handleSessionTransition(null);
       }
@@ -270,17 +383,17 @@
       return;
     }
 
-    const articles = getMessageArticles();
+    const nodes = getMessageNodes();
     let newestUser = null;
     let newestAssistant = null;
-    for (let i = 0; i < articles.length; i += 1) {
-      const article = articles[i];
-      const role = classifyArticle(article);
-      const key = getArticleKey(article, i);
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      const role = classifyNode(node);
+      const key = getNodeKey(node, i);
       if (role === "user") {
-        newestUser = { key, article };
+        newestUser = { key, node };
       } else {
-        newestAssistant = { key, article };
+        newestAssistant = { key, node };
       }
     }
 
@@ -295,7 +408,7 @@
         type: "session.turn.started",
         session_id: currentSessionId,
         turn_id: currentTurnId,
-        prompt: extractArticleText(newestUser.article),
+        prompt: extractNodeText(newestUser.node),
       });
       return;
     }
@@ -318,7 +431,7 @@
       isStreaming = false;
       const completedTurnId = currentTurnId || `turn_${Date.now()}`;
       currentTurnId = null;
-      const message = newestAssistant ? extractArticleText(newestAssistant.article) : "";
+      const message = newestAssistant ? extractNodeText(newestAssistant.node) : "";
       if (newestAssistant) {
         lastAssistantMessageKey = newestAssistant.key;
       }
@@ -329,15 +442,15 @@
         message,
       });
     } else if (!streamingNow && newestAssistant && newestAssistant.key !== lastAssistantMessageKey) {
-      // Proactive Dot update pushed without a preceding user turn (common in ChatGPT Dots).
+      // Proactive update pushed without a preceding user turn (common in ChatGPT Dots).
       lastAssistantMessageKey = newestAssistant.key;
       turnCounter += 1;
-      const proactiveTurnId = `dot_${Date.now()}_${turnCounter}`;
+      const proactiveTurnId = `turn_${Date.now()}_${turnCounter}`;
       await emitEvent({
         type: "session.turn.completed",
         session_id: currentSessionId,
         turn_id: proactiveTurnId,
-        message: extractArticleText(newestAssistant.article),
+        message: extractNodeText(newestAssistant.node),
       });
     }
 
@@ -372,7 +485,7 @@
   async function waitForComposer(timeoutMs = 5000) {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
-      const el = queryFirst(SELECTORS.composerInput);
+      const el = getComposerInput();
       if (el && el.offsetParent !== null) {
         return el;
       }
@@ -436,7 +549,7 @@
       return {
         ok: false,
         session_id: currentSessionId || "",
-        error: "ChatGPT Dots composer not found",
+        error: "ChatGPT composer not found",
       };
     }
 
@@ -445,7 +558,7 @@
     // Wait briefly for ProseMirror/React to enable the Send button.
     let sendBtn = null;
     for (let i = 0; i < 15; i += 1) {
-      const candidate = queryFirst(SELECTORS.sendButton);
+      const candidate = getSendButton();
       if (candidate && !candidate.disabled) {
         sendBtn = candidate;
         break;
@@ -473,14 +586,14 @@
   }
 
   async function executeInterrupt() {
-    const stopBtn = queryFirst(SELECTORS.stopButton);
+    const stopBtn = getStopButton();
     if (stopBtn && !stopBtn.disabled && stopBtn.offsetParent !== null) {
       stopBtn.click();
       scheduleEvaluation();
       return { ok: true, session_id: currentSessionId || "" };
     }
 
-    const composer = queryFirst(SELECTORS.composerInput);
+    const composer = getComposerInput();
     if (composer) {
       composer.dispatchEvent(
         new KeyboardEvent("keydown", {
@@ -502,17 +615,12 @@
   }
 
   async function executeStartSession(cmd) {
-    if (!location.pathname.startsWith("/dots")) {
-      location.assign("https://chatgpt.com/dots");
-      return { ok: true, session_id: "" };
-    }
-
-    const newBtn = document.querySelector(SELECTORS.newChatButton);
+    const newBtn = queryFirst(SELECTORS.newChatButton);
     if (newBtn && !newBtn.disabled) {
       newBtn.click();
       await sleep(300);
-    } else if (location.pathname !== "/dots") {
-      location.assign("https://chatgpt.com/dots");
+    } else if (location.pathname !== "/" && location.pathname !== "/dots") {
+      location.assign("https://chatgpt.com/");
       return { ok: true, session_id: "" };
     }
 
@@ -539,7 +647,7 @@
     }
     if (cmd.action === "focus") {
       window.focus();
-      const composer = queryFirst(SELECTORS.composerInput);
+      const composer = getComposerInput();
       if (composer) {
         composer.focus();
       }
@@ -549,7 +657,7 @@
       return {
         ok: false,
         session_id: currentSessionId || "",
-        error: "ChatGPT Dots does not expose quota telemetry",
+        error: "ChatGPT does not expose quota telemetry",
       };
     }
 
@@ -618,7 +726,13 @@
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["data-visible", "disabled", "data-dot-composer", "data-message-id"],
+      attributeFilter: [
+        "data-visible",
+        "disabled",
+        "data-dot-composer",
+        "data-message-id",
+        "data-message-author-role",
+      ],
     });
   }
 

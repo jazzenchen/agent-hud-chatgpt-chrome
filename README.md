@@ -1,8 +1,8 @@
-# Agent HUD for ChatGPT Dots (`custom-dots`)
+# Agent HUD for ChatGPT (`custom-chatgpt`)
 
-Manifest V3 Chrome Extension + zero-dependency Node.js Native Messaging bridge that connects **ChatGPT Dots** (`https://chatgpt.com/dots/*`) to **Agent HUD** via Agent HUD's port-free `custom-bridge.sock` Unix domain socket (Protocol v1).
+Manifest V3 Chrome Extension + zero-dependency Node.js Native Messaging bridge that connects **ChatGPT** (both standard conversations `https://chatgpt.com/`, `/c/*`, `/g/*` and **ChatGPT Dots** `/dots/*`) to **Agent HUD** via Agent HUD's port-free `custom-bridge.sock` Unix domain socket (Protocol v1).
 
-将 **ChatGPT Dots**（`https://chatgpt.com/dots/*`）免端口接入 **Agent HUD** 的标准自定义插件系统（`custom-dots`）。基于 Chrome Manifest V3 + Native Messaging + Unix Domain Socket，不占用任何本地 TCP/HTTP 端口。
+将 **ChatGPT**（同时支持普通对话 `/`、`/c/*`、`/g/*` 与 **Dot** 组件 `/dots/*`）免端口接入 **Agent HUD** 的标准自定义插件系统（`custom-chatgpt`）。基于 Chrome Manifest V3 + Native Messaging + Unix Domain Socket，不占用任何本地 TCP/HTTP 端口。
 
 ---
 

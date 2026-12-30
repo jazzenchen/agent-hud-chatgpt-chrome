@@ -22,7 +22,7 @@ function renderSessions(sessions) {
   if (entries.length === 0) {
     const empty = document.createElement("li");
     empty.className = "empty";
-    empty.textContent = "No active ChatGPT Dots tabs detected.";
+    empty.textContent = "No active ChatGPT tabs detected.";
     sessionListEl.appendChild(empty);
     btnFocus.disabled = true;
     return;
@@ -40,7 +40,7 @@ function renderSessions(sessions) {
 
     const title = document.createElement("span");
     title.className = "session-title";
-    title.textContent = session.title || "ChatGPT Dot";
+    title.textContent = session.title || "ChatGPT";
 
     const sub = document.createElement("span");
     sub.className = "session-id";
