@@ -301,12 +301,13 @@
     if (!url || typeof url !== "string") {
       return null;
     }
+    const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
     if (url.startsWith("blob:")) {
       try {
         const res = await fetch(url);
         if (!res.ok) return null;
         const blob = await res.blob();
-        if (blob.size === 0 || blob.size > 25 * 1024 * 1024) {
+        if (blob.size === 0 || blob.size > MAX_MEDIA_BYTES) {
           return null;
         }
         const dataUrl = await blobToDataUrl(blob);
@@ -316,7 +317,24 @@
         return null;
       }
     }
-    if (url.startsWith("https://") || url.startsWith("http://") || url.startsWith("data:")) {
+    if (url.startsWith("https://") || url.startsWith("http://")) {
+      try {
+        const res = await fetch(url, { credentials: "include" });
+        if (res.ok) {
+          const blob = await res.blob();
+          if (blob.size > 0 && blob.size <= MAX_MEDIA_BYTES) {
+            const dataUrl = await blobToDataUrl(blob);
+            if (dataUrl) {
+              return { url: dataUrl, mime: blob.type || "" };
+            }
+          }
+        }
+      } catch {
+        // Fall back to direct URL if CORS or fetch fails.
+      }
+      return { url, mime: "" };
+    }
+    if (url.startsWith("data:")) {
       return { url, mime: "" };
     }
     return null;
@@ -344,9 +362,11 @@
       if (img.closest('[data-agenthud-bar="true"]')) continue;
       const src = img.currentSrc || img.src || "";
       if (!src || seen.has(src) || isLikelyAvatarOrIcon(img, src)) continue;
+      const rect = img.getBoundingClientRect();
       const largeNatural = img.naturalWidth >= 128 && img.naturalHeight >= 128;
       const largeRendered = img.width >= 128 && img.height >= 128;
-      if (!largeNatural && !largeRendered) continue;
+      const largeRect = rect.width >= 128 && rect.height >= 128;
+      if (!largeNatural && !largeRendered && !largeRect) continue;
       seen.add(src);
       const resolved = await resolveMediaUrl(src);
       if (resolved) {
@@ -578,6 +598,118 @@
     return { ok: true };
   }
 
+  function getTurnScanContainers(nodes, newestAssistant) {
+    const containers = [];
+    const seen = new Set();
+    const addContainer = (el) => {
+      if (!el || seen.has(el)) return;
+      seen.add(el);
+      containers.push(el);
+    };
+
+    let lastUserIdx = -1;
+    for (let i = 0; i < nodes.length; i += 1) {
+      if (classifyNode(nodes[i]) === "user") {
+        lastUserIdx = i;
+      }
+    }
+
+    if (lastUserIdx >= 0 && lastUserIdx < nodes.length - 1) {
+      for (let i = lastUserIdx + 1; i < nodes.length; i += 1) {
+        const n = nodes[i];
+        const turnEl = n.closest('article, [data-testid^="conversation-turn"]') || n;
+        addContainer(turnEl);
+        if (turnEl !== n) {
+          addContainer(n);
+        }
+      }
+    }
+
+    if (newestAssistant?.node) {
+      const turnEl =
+        newestAssistant.node.closest('article, [data-testid^="conversation-turn"]') ||
+        newestAssistant.node;
+      addContainer(turnEl);
+      if (turnEl !== newestAssistant.node) {
+        addContainer(newestAssistant.node);
+      }
+    }
+
+    return containers;
+  }
+
+  function hasPendingImages(containers) {
+    for (const container of containers) {
+      if (!container?.querySelectorAll) continue;
+      const imgs = container.querySelectorAll("img");
+      for (const img of imgs) {
+        if (img.closest('[data-agenthud-bar="true"]')) continue;
+        if (!img.complete) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  async function collectTurnReplyAndMedia(nodes, newestAssistant) {
+    let containers = getTurnScanContainers(nodes, newestAssistant);
+
+    const scanOnce = async (targets) => {
+      const media = [];
+      const seenUrls = new Set();
+      for (const target of targets) {
+        const items = await collectGeneratedMedia(target);
+        for (const item of items) {
+          if (item.url && !seenUrls.has(item.url)) {
+            seenUrls.add(item.url);
+            media.push(item);
+          }
+        }
+      }
+
+      let message = newestAssistant?.node ? extractNodeText(newestAssistant.node) : "";
+      if (!message) {
+        const parts = [];
+        const seenTexts = new Set();
+        for (const target of targets) {
+          const txt = extractNodeText(target);
+          if (txt && !seenTexts.has(txt)) {
+            seenTexts.add(txt);
+            parts.push(txt);
+          }
+        }
+        message = parts.join("\n\n").slice(0, 8000);
+      }
+
+      return { message, media };
+    };
+
+    let result = await scanOnce(containers);
+    if (result.media.length === 0 || hasPendingImages(containers)) {
+      await sleep(600);
+      const freshNodes = getMessageNodes();
+      let freshAssistant = newestAssistant;
+      for (let i = freshNodes.length - 1; i >= 0; i -= 1) {
+        if (classifyNode(freshNodes[i]) !== "user") {
+          freshAssistant = { key: getNodeKey(freshNodes[i], i), node: freshNodes[i] };
+          break;
+        }
+      }
+      containers = getTurnScanContainers(freshNodes, freshAssistant);
+      const retried = await scanOnce(containers);
+      if (retried.media.length > result.media.length || (!result.message && retried.message)) {
+        result = retried;
+      }
+    }
+
+    if (!result.message && result.media.length > 0) {
+      result.message = "(Generated media)";
+    }
+
+    return result;
+  }
+
   function ensureStreamingPoll() {
     const shouldPoll = isStreaming || Date.now() < awaitingTurnStartUntil;
     if (!shouldPoll) {
@@ -794,42 +926,47 @@
       ensureStreamingPoll();
       const completedTurnId = currentTurnId || `turn_${Date.now()}`;
       currentTurnId = null;
-      const message = newestAssistant ? extractNodeText(newestAssistant.node) : "";
-      let media = [];
+      const shouldCollectMedia = !newestAssistant || !downloadedMediaKeys.has(newestAssistant.key);
       if (newestAssistant) {
         lastAssistantMessageKey = newestAssistant.key;
-        if (!downloadedMediaKeys.has(newestAssistant.key)) {
-          downloadedMediaKeys.add(newestAssistant.key);
-          media = await collectGeneratedMedia(newestAssistant.node);
-        }
+        downloadedMediaKeys.add(newestAssistant.key);
       }
+      const collected = shouldCollectMedia
+        ? await collectTurnReplyAndMedia(nodes, newestAssistant)
+        : {
+            message: newestAssistant ? extractNodeText(newestAssistant.node) : "",
+            media: [],
+          };
       await emitEvent(
         {
           type: "session.turn.completed",
           session_id: currentSessionId,
           turn_id: completedTurnId,
-          message,
+          message: collected.message,
         },
-        media
+        collected.media
       );
     } else if (!streamingNow && newestAssistant && newestAssistant.key !== lastAssistantMessageKey) {
       // Proactive update pushed without a preceding user turn (common in ChatGPT Dot).
       lastAssistantMessageKey = newestAssistant.key;
       turnCounter += 1;
       const proactiveTurnId = `turn_${Date.now()}_${turnCounter}`;
-      let media = [];
-      if (!downloadedMediaKeys.has(newestAssistant.key)) {
-        downloadedMediaKeys.add(newestAssistant.key);
-        media = await collectGeneratedMedia(newestAssistant.node);
-      }
+      const shouldCollectMedia = !downloadedMediaKeys.has(newestAssistant.key);
+      downloadedMediaKeys.add(newestAssistant.key);
+      const collected = shouldCollectMedia
+        ? await collectTurnReplyAndMedia(nodes, newestAssistant)
+        : {
+            message: extractNodeText(newestAssistant.node),
+            media: [],
+          };
       await emitEvent(
         {
           type: "session.turn.completed",
           session_id: currentSessionId,
           turn_id: proactiveTurnId,
-          message: extractNodeText(newestAssistant.node),
+          message: collected.message,
         },
-        media
+        collected.media
       );
     } else if (isStreaming || Date.now() < awaitingTurnStartUntil) {
       ensureStreamingPoll();
@@ -856,10 +993,15 @@
       return;
     }
     evalScheduled = true;
-    requestAnimationFrame(() => {
+    const run = () => {
       evalScheduled = false;
       void evaluateState();
-    });
+    };
+    if (document.hidden) {
+      setTimeout(run, 120);
+    } else {
+      requestAnimationFrame(run);
+    }
   }
 
   function sleep(ms) {

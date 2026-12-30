@@ -342,7 +342,10 @@ async function downloadMediaItems(sessionId, mediaItems) {
     }
     const ext = guessExtensionFromMime(entry.mime, entry.kind);
     const rawName = entry.name || `${entry.kind || "file"}_${Date.now()}_${i + 1}${ext}`;
-    const safeName = sanitizePathSegment(rawName, `media_${Date.now()}_${i + 1}${ext}`);
+    let safeName = sanitizePathSegment(rawName, `media_${Date.now()}_${i + 1}${ext}`);
+    if (!/\.[a-zA-Z0-9]{1,6}$/.test(safeName)) {
+      safeName = `${safeName}${ext}`;
+    }
     const filename = `agent-hud/${AGENT_ID}/${safeSession}/${safeName}`;
 
     try {
@@ -364,8 +367,8 @@ async function downloadMediaItems(sessionId, mediaItems) {
           ...(entry.kind ? { kind: entry.kind } : {}),
         });
       }
-    } catch {
-      // Skip failed individual media download without failing the entire command.
+    } catch (err) {
+      console.warn("[chatgpt-bridge] Media download failed:", filename, err?.message || err);
     }
   }
 
