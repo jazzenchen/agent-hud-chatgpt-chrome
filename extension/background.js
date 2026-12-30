@@ -362,6 +362,7 @@ async function dispatchCommandToTab(cmd) {
         id: cmdId,
         ok: Boolean(res?.ok),
         session_id: res?.session_id || cmd?.session_id || "",
+        ...(res?.reply !== undefined ? { reply: String(res.reply) } : {}),
         ...(res?.error ? { error: String(res.error) } : {}),
       };
     } catch {
@@ -407,6 +408,7 @@ async function dispatchCommandToTab(cmd) {
       id: cmdId,
       ok: Boolean(res?.ok),
       session_id: res?.session_id || cmd?.session_id || "",
+      ...(res?.reply !== undefined ? { reply: String(res.reply) } : {}),
       ...(res?.error ? { error: String(res.error) } : {}),
     };
   } catch (err) {

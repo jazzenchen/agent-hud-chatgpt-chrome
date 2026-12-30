@@ -235,8 +235,70 @@
     if (!node) {
       return "";
     }
+    if (node.querySelector && node.querySelector('[data-agenthud-bar="true"]')) {
+      const clone = node.cloneNode(true);
+      for (const bar of clone.querySelectorAll('[data-agenthud-bar="true"]')) {
+        bar.remove();
+      }
+      const raw = (clone.textContent || "").trim();
+      return raw.slice(0, 8000);
+    }
     const raw = (node.innerText || node.textContent || "").trim();
-    return raw.slice(0, 4000);
+    return raw.slice(0, 8000);
+  }
+
+  function getAssistantSnapshot() {
+    const nodes = getMessageNodes();
+    let count = 0;
+    let lastKey = "";
+    let lastText = "";
+    for (let i = 0; i < nodes.length; i += 1) {
+      if (classifyNode(nodes[i]) === "assistant") {
+        count += 1;
+        lastKey = getNodeKey(nodes[i], i);
+        lastText = extractNodeText(nodes[i]);
+      }
+    }
+    return { count, lastKey, lastText };
+  }
+
+  async function waitForAssistantReply(beforeSnapshot, timeoutMs) {
+    const maxWaitMs = Math.max(15000, (Number(timeoutMs) || 120000) - 4000);
+    const deadline = Date.now() + maxWaitMs;
+    const pollIntervalMs = 300;
+    const stableThresholdMs = 1500;
+
+    let sawChange = false;
+    let lastObservedText = "";
+    let lastObservedKey = "";
+    let stableSince = 0;
+
+    while (Date.now() < deadline) {
+      await sleep(pollIntervalMs);
+      const current = getAssistantSnapshot();
+      const streamingNow = detectStreaming();
+
+      const hasNewReply =
+        (current.count > beforeSnapshot.count && current.lastText.length > 0) ||
+        (current.lastKey && current.lastKey !== beforeSnapshot.lastKey && current.lastText.length > 0) ||
+        (current.lastText.length > 0 && current.lastText !== beforeSnapshot.lastText);
+
+      if (hasNewReply) {
+        sawChange = true;
+        lastObservedKey = current.lastKey;
+        if (current.lastText !== lastObservedText) {
+          lastObservedText = current.lastText;
+          stableSince = Date.now();
+        } else if (!streamingNow && stableSince > 0 && Date.now() - stableSince >= stableThresholdMs) {
+          return { ok: true, reply: lastObservedText, key: lastObservedKey };
+        }
+      }
+    }
+
+    if (sawChange && lastObservedText) {
+      return { ok: true, reply: lastObservedText, key: lastObservedKey, partial: true };
+    }
+    return { ok: false, error: "Timed out waiting for reply" };
   }
 
   function detectStreaming() {
@@ -774,7 +836,7 @@
     }
   }
 
-  async function executeSendMessage(text) {
+  async function executeSendMessage(text, options = {}) {
     if (!text || typeof text !== "string") {
       return { ok: false, session_id: currentSessionId || "", error: "Message text is required" };
     }
@@ -786,6 +848,9 @@
         error: "ChatGPT composer not found",
       };
     }
+
+    const requireReply = Boolean(options.require_reply);
+    const beforeSnapshot = requireReply ? getAssistantSnapshot() : null;
 
     setComposerValue(composer, text);
 
@@ -816,7 +881,42 @@
     }
 
     scheduleEvaluation();
-    return { ok: true, session_id: currentSessionId || extractSessionId() || "" };
+    const sessionId = currentSessionId || extractSessionId() || "";
+
+    if (!requireReply) {
+      return { ok: true, session_id: sessionId };
+    }
+
+    const waited = await waitForAssistantReply(beforeSnapshot, options.timeout_ms);
+    const finalSessionId = currentSessionId || extractSessionId() || sessionId;
+    if (!waited.ok) {
+      return {
+        ok: false,
+        session_id: finalSessionId,
+        error: waited.error || "Timed out waiting for reply",
+      };
+    }
+
+    if (waited.key) {
+      lastAssistantMessageKey = waited.key;
+    }
+    isStreaming = false;
+    const completedTurnId = currentTurnId || `turn_${Date.now()}`;
+    currentTurnId = null;
+    if (finalSessionId) {
+      await emitEvent({
+        type: "session.turn.completed",
+        session_id: finalSessionId,
+        turn_id: completedTurnId,
+        message: waited.reply,
+      });
+    }
+
+    return {
+      ok: true,
+      session_id: finalSessionId,
+      reply: waited.reply,
+    };
   }
 
   async function executeInterrupt() {
@@ -859,7 +959,10 @@
     }
 
     if (cmd?.text) {
-      return await executeSendMessage(cmd.text);
+      return await executeSendMessage(cmd.text, {
+        require_reply: Boolean(cmd.require_reply),
+        timeout_ms: cmd.timeout_ms,
+      });
     }
 
     return { ok: true, session_id: extractSessionId() || "" };
@@ -871,7 +974,10 @@
     }
 
     if (cmd.action === "send_message") {
-      return await executeSendMessage(cmd.text);
+      return await executeSendMessage(cmd.text, {
+        require_reply: Boolean(cmd.require_reply),
+        timeout_ms: cmd.timeout_ms,
+      });
     }
     if (cmd.action === "fill_composer") {
       return await executeFillComposer(cmd.text);

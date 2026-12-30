@@ -374,7 +374,13 @@ function sendCommandForCtl(cmd) {
     ...(cmd.session_id ? { session_id: cmd.session_id } : {}),
     ...(cmd.text !== undefined ? { text: cmd.text } : {}),
     ...(cmd.title !== undefined ? { title: cmd.title } : {}),
+    ...(cmd.require_reply ? { require_reply: true } : {}),
+    ...(cmd.timeout_ms !== undefined ? { timeout_ms: cmd.timeout_ms } : {}),
   };
+
+  const waitMs = cmd.require_reply
+    ? Math.max(15000, (Number(cmd.timeout_ms) || 120000) + 5000)
+    : 15000;
 
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
@@ -386,7 +392,7 @@ function sendCommandForCtl(cmd) {
         session_id: cmd.session_id || "",
         error: "Timed out waiting for Chrome extension response",
       });
-    }, 15000);
+    }, waitMs);
 
     pendingCtlCommands.set(id, { resolve, timer });
     writeNativeMessage(payload);
