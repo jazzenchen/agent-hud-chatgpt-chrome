@@ -19,6 +19,7 @@ const DEFAULT_STORAGE = {
   hudConnected: false,
   hudEnabled: false,
   helloAcked: false,
+  iconDataUrl: "",
   lastError: "",
   eventCount: 0,
   sessions: {},
@@ -39,11 +40,41 @@ function detectBrowserName() {
   return "Chromium";
 }
 
-function buildHelloPayload() {
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+async function getIconDataUrl() {
+  const { iconDataUrl } = await chrome.storage.session.get("iconDataUrl");
+  if (iconDataUrl) {
+    return iconDataUrl;
+  }
+  try {
+    const res = await fetch(chrome.runtime.getURL("icons/icon-48.png"));
+    if (!res.ok) {
+      return "";
+    }
+    const buf = await res.arrayBuffer();
+    const dataUrl = `data:image/png;base64,${arrayBufferToBase64(buf)}`;
+    await patchState({ iconDataUrl: dataUrl });
+    return dataUrl;
+  } catch {
+    return "";
+  }
+}
+
+async function buildHelloPayload() {
+  const icon = await getIconDataUrl();
   return {
     type: "hello",
     agent_id: AGENT_ID,
     name: AGENT_NAME,
+    ...(icon ? { icon } : {}),
     version: PROTOCOL_VERSION,
     browser: detectBrowserName(),
     extension_id: chrome.runtime.id,
@@ -160,7 +191,8 @@ async function connectHost(hostName, allowFallback) {
     await updateBadge("connected", false, false);
 
     if (hostName === PRIMARY_HOST_NAME) {
-      sendToNative(buildHelloPayload());
+      const hello = await buildHelloPayload();
+      sendToNative(hello);
     } else {
       sendToNative({ type: "bridge.hello", source: "extension", version: PROTOCOL_VERSION });
     }
@@ -443,6 +475,10 @@ async function pingNativeHost() {
 
   const state = await getState();
   const id = `ping_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const payload =
+    state.activeHost === PRIMARY_HOST_NAME
+      ? await buildHelloPayload()
+      : { type: "bridge.ping", id };
 
   return await new Promise((resolve) => {
     const timer = setTimeout(() => {
@@ -456,11 +492,6 @@ async function pingNativeHost() {
       clearTimeout(timer);
       resolve(result);
     });
-
-    const payload =
-      state.activeHost === PRIMARY_HOST_NAME
-        ? buildHelloPayload()
-        : { type: "bridge.ping", id };
 
     if (!sendToNative(payload)) {
       clearTimeout(timer);

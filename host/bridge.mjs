@@ -4,10 +4,12 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const AGENT_ID = "custom-dots";
 const AGENT_NAME = "ChatGPT Dots";
 const PROTOCOL_VERSION = 1;
+const EXTENSION_ID = "gmhcfccihngfkpdeacamkohmhlffgjpc";
 const CAPABILITIES = {
   send: true,
   start: true,
@@ -15,6 +17,23 @@ const CAPABILITIES = {
   focus: true,
   quota: false,
 };
+
+const BRIDGE_DIR = path.dirname(fileURLToPath(import.meta.url));
+const ICON_PATH = path.resolve(BRIDGE_DIR, "..", "extension", "icons", "icon-48.png");
+
+function loadIconDataUrl() {
+  try {
+    const buf = fs.readFileSync(ICON_PATH);
+    if (buf.length > 0 && buf.length <= 24 * 1024) {
+      return `data:image/png;base64,${buf.toString("base64")}`;
+    }
+  } catch {
+    // Ignore missing icon file.
+  }
+  return "";
+}
+
+const AGENT_ICON = loadIconDataUrl();
 
 const HOME = os.homedir();
 const CTL_DIR = path.join(HOME, ".agent-hud", "bridges");
@@ -193,7 +212,10 @@ function connectToHud() {
       type: "hello",
       agent_id: AGENT_ID,
       name: AGENT_NAME,
+      ...(AGENT_ICON ? { icon: AGENT_ICON } : {}),
       version: PROTOCOL_VERSION,
+      browser: "Chrome",
+      extension_id: EXTENSION_ID,
       capabilities: CAPABILITIES,
     });
     notifyExtensionStatus();
