@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 const CTL_SOCK =
-  process.env.DOTS_CTL_SOCK || path.join(os.homedir(), ".agent-hud", "bridges", "dots-ctl.sock");
+  process.env.CHATGPT_CTL_SOCK || path.join(os.homedir(), ".agent-hud", "bridges", "chatgpt-ctl.sock");
 
 function printUsage() {
   console.error(`Usage:

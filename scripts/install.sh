@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 HOST_SCRIPT="${REPO_ROOT}/host/bridge.mjs"
 WRAPPER_SCRIPT="${REPO_ROOT}/host/run-bridge.sh"
-HOST_NAME="app.agenthud.dots"
+HOST_NAME="app.agenthud.chatgpt"
 AGENT_ID="custom-chatgpt"
 AGENT_NAME="ChatGPT"
 
@@ -80,7 +80,7 @@ EOF
 echo "Generated Native Messaging wrapper: ${WRAPPER_SCRIPT} (using ${NODE_BIN})"
 echo "Installed Native Messaging host manifest: ${MANIFEST_PATH}"
 
-# Locate Agent HUD data directory and register custom-dots in custom-agents.json if missing.
+# Locate Agent HUD data directory and register custom-chatgpt in custom-agents.json if missing.
 DATA_DIR=""
 if [[ -n "${AGENTHUD_DATA_DIR:-}" ]]; then
   DATA_DIR="${AGENTHUD_DATA_DIR}"
@@ -135,4 +135,4 @@ if (!Object.prototype.hasOwnProperty.call(data, agentId)) {
 }
 NODE
 
-echo "Done. Reload the extension in chrome://extensions and open https://chatgpt.com/dots/"
+echo "Done. Reload the extension in chrome://extensions and open https://chatgpt.com/"

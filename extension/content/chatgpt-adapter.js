@@ -1,8 +1,8 @@
 (() => {
-  if (globalThis.__agentHudDotsAdapterInstalled) {
+  if (globalThis.__agentHudChatgptAdapterInstalled) {
     return;
   }
-  globalThis.__agentHudDotsAdapterInstalled = true;
+  globalThis.__agentHudChatgptAdapterInstalled = true;
 
   const SELECTORS = {
     // Dot-specific selectors (verified on live https://chatgpt.com/dots/<id>)
@@ -292,7 +292,7 @@
   async function emitEvent(event) {
     try {
       await chrome.runtime.sendMessage({
-        type: "dots.event",
+        type: "chatgpt.event",
         event,
         title: extractTitle(event.session_id),
         url: location.href,
@@ -305,7 +305,7 @@
   async function registerSession(sessionId, state = "idle") {
     try {
       await chrome.runtime.sendMessage({
-        type: "dots.register",
+        type: "chatgpt.register",
         sessionId,
         title: extractTitle(sessionId),
         url: location.href,
@@ -669,7 +669,7 @@
   }
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    if (!message || message.type !== "dots.command") {
+    if (!message || message.type !== "chatgpt.command") {
       return false;
     }
     (async () => {

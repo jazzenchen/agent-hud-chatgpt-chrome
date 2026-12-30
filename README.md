@@ -15,8 +15,8 @@ Extension Service Worker (extension/background.js)
   ↕ Chrome Native Messaging (unified built-in host: app.agenthud.bridge)
 Agent HUD Built-in Bridge Relay → <data_dir>/custom-bridge.sock (custom-chatgpt)
 
-  ↳ Legacy fallback: app.agenthud.dots (host/bridge.mjs, Node.js >= 20)
-    ↳ Local CLI: ~/.agent-hud/bridges/dots-ctl.sock (scripts/ctl.mjs)
+  ↳ Legacy fallback: app.agenthud.chatgpt (host/bridge.mjs, Node.js >= 20)
+    ↳ Local CLI: ~/.agent-hud/bridges/chatgpt-ctl.sock (scripts/ctl.mjs)
 ```
 
 ---
@@ -40,7 +40,7 @@ Agent HUD Built-in Bridge Relay → <data_dir>/custom-bridge.sock (custom-chatgp
 
 ### Legacy / Standalone Node.js Bridge Fallback (Optional) / 备用独立桥接脚本
 
-If you are running an older Agent HUD build without built-in `app.agenthud.bridge`, or want to use `scripts/ctl.mjs` directly via `~/.agent-hud/bridges/dots-ctl.sock`, you can still install the standalone Node.js host:
+If you are running an older Agent HUD build without built-in `app.agenthud.bridge`, or want to use `scripts/ctl.mjs` directly via `~/.agent-hud/bridges/chatgpt-ctl.sock`, you can still install the standalone Node.js host:
 
 ```bash
 ./scripts/install.sh gmhcfccihngfkpdeacamkohmhlffgjpc
@@ -48,7 +48,7 @@ If you are running an older Agent HUD build without built-in `app.agenthud.bridg
 
 This script:
 - Resolves your `node` binary (>= 20) and generates an executable `host/run-bridge.sh` wrapper (so Chrome's minimal macOS `PATH` always finds Node).
-- Writes `app.agenthud.dots.json` into Chrome's `NativeMessagingHosts` directory pointing to `host/run-bridge.sh`.
+- Writes `app.agenthud.chatgpt.json` into Chrome's `NativeMessagingHosts` directory pointing to `host/run-bridge.sh`.
 - Registers `"custom-chatgpt": "ChatGPT"` in Agent HUD's `custom-agents.json` (preserving existing entries).
 
 Reload the extension once in `chrome://extensions` after running `install.sh`.
@@ -59,7 +59,7 @@ Reload the extension once in `chrome://extensions` after running `install.sh`.
 
 1. Open any ChatGPT conversation (`https://chatgpt.com/`, `/c/<id>`) or Dot page (`https://chatgpt.com/dots/<id>`).
 2. Click the extension toolbar icon to check **Native Host**, **Agent HUD**, and **Active ChatGPT Sessions**.
-3. Use `scripts/ctl.mjs` to test commands locally via `~/.agent-hud/bridges/dots-ctl.sock`:
+3. Use `scripts/ctl.mjs` to test commands locally via `~/.agent-hud/bridges/chatgpt-ctl.sock`:
 
 ```bash
 # Check bridge and active sessions / 查看桥接与活跃会话状态
@@ -92,5 +92,5 @@ node scripts/ctl.mjs start
 - `AGENTHUD_DATA_DIR` / `AGENT_HUD_DATA_DIR`: Override Agent HUD data directory (contains `custom-bridge.sock` and `custom-agents.json`).
 - `AGENT_HUD_BRIDGE_SOCK`: Direct path to `custom-bridge.sock`.
 - `AGENT_HUD_BIN`: Path to `agent-hud` binary for fallback hook reporting (default `~/.agent-hud/bin/agent-hud`).
-- `DOTS_CTL_SOCK`: Override local control socket path (default `~/.agent-hud/bridges/dots-ctl.sock`).
+- `CHATGPT_CTL_SOCK`: Override local control socket path (default `~/.agent-hud/bridges/chatgpt-ctl.sock`).
 - `CHROME_NMH_DIR`: Override `NativeMessagingHosts` directory used by `scripts/install.sh`.

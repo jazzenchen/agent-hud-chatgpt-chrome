@@ -1,7 +1,7 @@
 const PRIMARY_HOST_NAME = "app.agenthud.bridge";
-const FALLBACK_HOST_NAME = "app.agenthud.dots";
-const RECONNECT_ALARM = "dots-native-reconnect";
-const CONTENT_SCRIPT_FILE = "content/dots-adapter.js";
+const FALLBACK_HOST_NAME = "app.agenthud.chatgpt";
+const RECONNECT_ALARM = "chatgpt-native-reconnect";
+const CONTENT_SCRIPT_FILE = "content/chatgpt-adapter.js";
 
 const AGENT_ID = "custom-chatgpt";
 const AGENT_NAME = "ChatGPT";
@@ -302,7 +302,7 @@ async function focusTab(tab) {
   await chrome.tabs.update(tab.id, { active: true });
   try {
     await sendMessageWithAutoInject(tab.id, {
-      type: "dots.command",
+      type: "chatgpt.command",
       command: { action: "focus" },
     });
   } catch {
@@ -344,7 +344,7 @@ async function dispatchCommandToTab(cmd) {
 
     try {
       const res = await sendMessageWithAutoInject(tab.id, {
-        type: "dots.command",
+        type: "chatgpt.command",
         command: cmd,
       });
       return {
@@ -389,7 +389,7 @@ async function dispatchCommandToTab(cmd) {
 
   try {
     const res = await sendMessageWithAutoInject(targetTab.id, {
-      type: "dots.command",
+      type: "chatgpt.command",
       command: cmd,
     });
     return {
@@ -606,7 +606,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return;
     }
 
-    if (message.type === "dots.event") {
+    if (message.type === "chatgpt.event") {
       const tabId = sender.tab?.id;
       if (tabId !== undefined) {
         await recordAndForwardEvent(tabId, message.event, {
@@ -618,7 +618,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return;
     }
 
-    if (message.type === "dots.register") {
+    if (message.type === "chatgpt.register") {
       const tabId = sender.tab?.id;
       if (tabId !== undefined && message.sessionId) {
         const state = await getState();

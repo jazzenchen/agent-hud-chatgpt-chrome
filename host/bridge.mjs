@@ -37,7 +37,7 @@ const AGENT_ICON = loadIconDataUrl();
 
 const HOME = os.homedir();
 const CTL_DIR = path.join(HOME, ".agent-hud", "bridges");
-const CTL_SOCK = process.env.DOTS_CTL_SOCK || path.join(CTL_DIR, "dots-ctl.sock");
+const CTL_SOCK = process.env.CHATGPT_CTL_SOCK || path.join(CTL_DIR, "chatgpt-ctl.sock");
 const HOOK_BIN = process.env.AGENT_HUD_BIN || path.join(HOME, ".agent-hud", "bin", "agent-hud");
 const MAX_NATIVE_MSG_BYTES = 1024 * 1024;
 
@@ -55,7 +55,7 @@ const activeSessions = new Map();
 
 function log(level, message, extra) {
   const suffix = extra ? ` ${JSON.stringify(extra)}` : "";
-  process.stderr.write(`[dots-bridge][${level}] ${message}${suffix}\n`);
+  process.stderr.write(`[chatgpt-bridge][${level}] ${message}${suffix}\n`);
 }
 
 function getCandidateSocketPaths() {
@@ -295,7 +295,7 @@ function handleNativeMessage(msg) {
   if (msg.type === "quota") {
     writeHudLine({
       type: "quota",
-      provider: msg.provider || "dots",
+      provider: msg.provider || "chatgpt",
       quota: msg.quota || {},
     });
     return;

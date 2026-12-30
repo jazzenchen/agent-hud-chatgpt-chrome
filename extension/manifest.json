@@ -38,7 +38,7 @@
         "https://chatgpt.com/*"
       ],
       "js": [
-        "content/dots-adapter.js"
+        "content/chatgpt-adapter.js"
       ],
       "run_at": "document_idle"
     }
