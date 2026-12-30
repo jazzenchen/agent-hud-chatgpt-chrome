@@ -68,7 +68,7 @@ MANIFEST_PATH="${NMH_DIR}/${HOST_NAME}.json"
 cat > "${MANIFEST_PATH}" <<EOF
 {
   "name": "${HOST_NAME}",
-  "description": "Agent HUD Native Messaging bridge for ChatGPT Dots",
+  "description": "Agent HUD Native Messaging bridge for ChatGPT (including Dot)",
   "path": "${WRAPPER_SCRIPT}",
   "type": "stdio",
   "allowed_origins": [

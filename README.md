@@ -1,6 +1,6 @@
 # Agent HUD for ChatGPT (`custom-chatgpt`)
 
-Manifest V3 Chrome Extension + zero-dependency Node.js Native Messaging bridge that connects **ChatGPT** (both standard conversations `https://chatgpt.com/`, `/c/*`, `/g/*` and **ChatGPT Dots** `/dots/*`) to **Agent HUD** via Agent HUD's port-free `custom-bridge.sock` Unix domain socket (Protocol v1).
+Manifest V3 Chrome Extension + zero-dependency Node.js Native Messaging bridge that connects **ChatGPT** (both standard conversations `https://chatgpt.com/`, `/c/*`, `/g/*` and **Dot** `/dots/*`) to **Agent HUD** via Agent HUD's port-free `custom-bridge.sock` Unix domain socket (Protocol v1).
 
 将 **ChatGPT**（同时支持普通对话 `/`、`/c/*`、`/g/*` 与 **Dot** 组件 `/dots/*`）免端口接入 **Agent HUD** 的标准自定义插件系统（`custom-chatgpt`）。基于 Chrome Manifest V3 + Native Messaging + Unix Domain Socket，不占用任何本地 TCP/HTTP 端口。
 
@@ -9,11 +9,11 @@ Manifest V3 Chrome Extension + zero-dependency Node.js Native Messaging bridge t
 ## Architecture / 架构
 
 ```text
-ChatGPT Dots Tab (https://chatgpt.com/dots/<id>)
+ChatGPT Tab (https://chatgpt.com/, /c/<id>, /dots/<id>)
   ↕ chrome.runtime messaging
 Extension Service Worker (extension/background.js)
   ↕ Chrome Native Messaging (unified built-in host: app.agenthud.bridge)
-Agent HUD Built-in Bridge Relay → <data_dir>/custom-bridge.sock (custom-dots)
+Agent HUD Built-in Bridge Relay → <data_dir>/custom-bridge.sock (custom-chatgpt)
 
   ↳ Legacy fallback: app.agenthud.dots (host/bridge.mjs, Node.js >= 20)
     ↳ Local CLI: ~/.agent-hud/bridges/dots-ctl.sock (scripts/ctl.mjs)
@@ -36,7 +36,7 @@ Agent HUD Built-in Bridge Relay → <data_dir>/custom-bridge.sock (custom-dots)
 3. Click **Load unpacked** (加载已解压的扩展程序) and select the `extension/` directory in this repository.
    - The extension uses a deterministic manifest `key` (Extension ID: `gmhcfccihngfkpdeacamkohmhlffgjpc`) and automatically connects to Agent HUD's built-in `app.agenthud.bridge` Native Messaging host.
 4. Open **Agent HUD → Settings → Experimental → Custom agents** (设置 → 实验性功能 → 自定义 Agent).
-5. **ChatGPT Dots** will appear automatically under connected browser extensions — click **Enable** (启用) with one click.
+5. **ChatGPT** will appear automatically under connected browser extensions — click **Enable** (启用) with one click.
 
 ### Legacy / Standalone Node.js Bridge Fallback (Optional) / 备用独立桥接脚本
 
@@ -49,7 +49,7 @@ If you are running an older Agent HUD build without built-in `app.agenthud.bridg
 This script:
 - Resolves your `node` binary (>= 20) and generates an executable `host/run-bridge.sh` wrapper (so Chrome's minimal macOS `PATH` always finds Node).
 - Writes `app.agenthud.dots.json` into Chrome's `NativeMessagingHosts` directory pointing to `host/run-bridge.sh`.
-- Registers `"custom-dots": "ChatGPT Dots"` in Agent HUD's `custom-agents.json` (preserving existing entries).
+- Registers `"custom-chatgpt": "ChatGPT"` in Agent HUD's `custom-agents.json` (preserving existing entries).
 
 Reload the extension once in `chrome://extensions` after running `install.sh`.
 
@@ -57,24 +57,24 @@ Reload the extension once in `chrome://extensions` after running `install.sh`.
 
 ## Usage & Verification / 使用与调试
 
-1. Open any ChatGPT Dots conversation (`https://chatgpt.com/dots/<id>`).
-2. Click the extension toolbar icon to check **Native Host**, **Agent HUD**, and **Active Dots Sessions**.
+1. Open any ChatGPT conversation (`https://chatgpt.com/`, `/c/<id>`) or Dot page (`https://chatgpt.com/dots/<id>`).
+2. Click the extension toolbar icon to check **Native Host**, **Agent HUD**, and **Active ChatGPT Sessions**.
 3. Use `scripts/ctl.mjs` to test commands locally via `~/.agent-hud/bridges/dots-ctl.sock`:
 
 ```bash
 # Check bridge and active sessions / 查看桥接与活跃会话状态
 node scripts/ctl.mjs status
 
-# Focus the ChatGPT Dots tab / 聚焦 ChatGPT Dots 标签页
+# Focus the ChatGPT tab / 聚焦 ChatGPT 标签页
 node scripts/ctl.mjs focus
 
-# Send a message to the active Dot / 向当前 Dot 发送消息
+# Send a message to the active ChatGPT / Dot tab / 向当前 ChatGPT 或 Dot 发送消息
 node scripts/ctl.mjs send "Hello from Agent HUD"
 
 # Interrupt streaming / 中断生成
 node scripts/ctl.mjs interrupt
 
-# Start a new Dot session / 新建 Dot 会话
+# Start a new ChatGPT session / 新建 ChatGPT 会话
 node scripts/ctl.mjs start
 ```
 
@@ -82,7 +82,7 @@ node scripts/ctl.mjs start
 
 ## Protocol v1 & Events / 协议与事件
 
-- **Agent ID**: `custom-dots` (`ChatGPT Dots`)
+- **Agent ID**: `custom-chatgpt` (`ChatGPT`, including Dot)
 - **Capabilities**: `{ "send": true, "start": true, "interrupt": true, "focus": true, "quota": false }`
 - **Upstream events**: `session.created`, `session.turn.started`, `session.turn.completed`, `session.waiting`, `session.ended`
 - **Downstream commands**: `send_message`, `start_session`, `interrupt`, `focus`, `sync_quota`

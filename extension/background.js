@@ -430,6 +430,19 @@ async function handleNativeMessage(msg) {
     return;
   }
 
+  if (msg.type === "status") {
+    const hudEnabled = Boolean(msg.enabled);
+    await patchState({
+      nativeState: "connected",
+      hudConnected: true,
+      hudEnabled,
+      helloAcked: true,
+      lastError: "",
+    });
+    await updateBadge("connected", true, hudEnabled);
+    return;
+  }
+
   if (msg.type === "bridge.status") {
     const hudConnected = Boolean(msg.hudConnected);
     const hudEnabled = Boolean(msg.hudEnabled ?? hudConnected);

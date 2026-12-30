@@ -61,7 +61,7 @@ function renderSessions(sessions) {
           tabId: session.tabId,
           sessionId: session.sessionId,
         });
-        setFeedback(res?.ok ? `Focused ${session.title || "Dots tab"}.` : (res?.error || "Focus failed."));
+        setFeedback(res?.ok ? `Focused ${session.title || "ChatGPT tab"}.` : (res?.error || "Focus failed."));
       } catch (err) {
         setFeedback(String(err));
       }
@@ -130,7 +130,7 @@ async function refresh() {
 btnFocus.addEventListener("click", async () => {
   try {
     const res = await chrome.runtime.sendMessage({ type: "popup.focus" });
-    setFeedback(res?.ok ? "Focused ChatGPT Dots tab." : (res?.error || "No Dots tab found."));
+    setFeedback(res?.ok ? "Focused ChatGPT tab." : (res?.error || "No ChatGPT tab found."));
   } catch (err) {
     setFeedback(String(err));
   }
