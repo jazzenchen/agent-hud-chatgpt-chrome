@@ -217,6 +217,24 @@
         return dotNodes;
       }
     }
+    // New ChatGPT DOM structure
+    const primaryNewNodes = Array.from(
+      main.querySelectorAll(
+        '[data-content-search-unit-key$=":user"], [data-local-conversation-final-assistant="true"]'
+      )
+    );
+    if (primaryNewNodes.length > 0) {
+      return primaryNewNodes;
+    }
+    const secondaryNewNodes = Array.from(
+      main.querySelectorAll(
+        '[data-content-search-unit-key$=":user"], [data-chatgpt-assistant-response], [data-final-response], [data-content-search-unit-key$=":assistant"]'
+      )
+    );
+    if (secondaryNewNodes.length > 0) {
+      return secondaryNewNodes;
+    }
+    // Legacy ChatGPT DOM fallback
     const roleNodes = Array.from(main.querySelectorAll("[data-message-author-role]"));
     if (roleNodes.length > 0) {
       return roleNodes;
@@ -225,6 +243,19 @@
   }
 
   function classifyNode(node) {
+    const searchKey = (node.getAttribute("data-content-search-unit-key") || "").toLowerCase();
+    if (searchKey.endsWith(":user")) return "user";
+    if (searchKey.endsWith(":assistant")) return "assistant";
+
+    if (
+      node.matches &&
+      node.matches(
+        "[data-local-conversation-final-assistant], [data-chatgpt-assistant-response], [data-final-response]"
+      )
+    ) {
+      return "assistant";
+    }
+
     const authorRole = (node.getAttribute("data-message-author-role") || "").toLowerCase();
     if (authorRole === "user") return "user";
     if (authorRole === "assistant") return "assistant";
@@ -244,6 +275,10 @@
 
   function getNodeKey(node, index) {
     const msgId =
+      node.getAttribute("data-content-search-unit-key") ||
+      node.getAttribute("data-response-body") ||
+      node.getAttribute("data-chatgpt-selection-message-id") ||
+      node.querySelector("[data-response-body]")?.getAttribute("data-response-body") ||
       node.getAttribute("data-message-id") ||
       node.querySelector("[data-message-id]")?.getAttribute("data-message-id") ||
       node.getAttribute("data-testid");
@@ -301,7 +336,7 @@
     if (!url || typeof url !== "string") {
       return null;
     }
-    const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
+    const MAX_MEDIA_BYTES = 50 * 1024 * 1024;
     if (url.startsWith("blob:")) {
       try {
         const res = await fetch(url);
@@ -598,6 +633,25 @@
     return { ok: true };
   }
 
+  const TURN_CONTAINER_SELECTOR =
+    '[data-turn-transcript], [data-talvt-turn-state], article, [data-testid^="conversation-turn"]';
+
+  function extractPreferredAssistantText(node) {
+    if (!node) {
+      return "";
+    }
+    if (node.querySelectorAll) {
+      const mdNodes = Array.from(node.querySelectorAll('[data-markdown-text-style="assistant-message"]'));
+      if (mdNodes.length > 0) {
+        const parts = mdNodes.map((el) => extractNodeText(el)).filter(Boolean);
+        if (parts.length > 0) {
+          return parts.join("\n\n").slice(0, 8000);
+        }
+      }
+    }
+    return extractNodeText(node);
+  }
+
   function getTurnScanContainers(nodes, newestAssistant) {
     const containers = [];
     const seen = new Set();
@@ -605,6 +659,17 @@
       if (!el || seen.has(el)) return;
       seen.add(el);
       containers.push(el);
+    };
+
+    const addTurnForNode = (n) => {
+      if (!n) return;
+      const outerState = n.closest("[data-talvt-turn-state]");
+      const transcript = n.closest("[data-turn-transcript]");
+      const turnEl = n.closest(TURN_CONTAINER_SELECTOR) || n;
+      addContainer(outerState);
+      addContainer(transcript);
+      addContainer(turnEl);
+      addContainer(n);
     };
 
     let lastUserIdx = -1;
@@ -616,23 +681,12 @@
 
     if (lastUserIdx >= 0 && lastUserIdx < nodes.length - 1) {
       for (let i = lastUserIdx + 1; i < nodes.length; i += 1) {
-        const n = nodes[i];
-        const turnEl = n.closest('article, [data-testid^="conversation-turn"]') || n;
-        addContainer(turnEl);
-        if (turnEl !== n) {
-          addContainer(n);
-        }
+        addTurnForNode(nodes[i]);
       }
     }
 
     if (newestAssistant?.node) {
-      const turnEl =
-        newestAssistant.node.closest('article, [data-testid^="conversation-turn"]') ||
-        newestAssistant.node;
-      addContainer(turnEl);
-      if (turnEl !== newestAssistant.node) {
-        addContainer(newestAssistant.node);
-      }
+      addTurnForNode(newestAssistant.node);
     }
 
     return containers;
@@ -655,7 +709,7 @@
   async function collectTurnReplyAndMedia(nodes, newestAssistant) {
     let containers = getTurnScanContainers(nodes, newestAssistant);
 
-    const scanOnce = async (targets) => {
+    const scanOnce = async (targets, assistantNode) => {
       const media = [];
       const seenUrls = new Set();
       for (const target of targets) {
@@ -668,15 +722,34 @@
         }
       }
 
-      let message = newestAssistant?.node ? extractNodeText(newestAssistant.node) : "";
+      let message = assistantNode ? extractPreferredAssistantText(assistantNode) : "";
       if (!message) {
         const parts = [];
         const seenTexts = new Set();
         for (const target of targets) {
-          const txt = extractNodeText(target);
-          if (txt && !seenTexts.has(txt)) {
-            seenTexts.add(txt);
-            parts.push(txt);
+          const md = target.querySelectorAll
+            ? Array.from(target.querySelectorAll('[data-markdown-text-style="assistant-message"]'))
+            : [];
+          if (md.length > 0) {
+            for (const el of md) {
+              const txt = extractNodeText(el);
+              if (txt && !seenTexts.has(txt)) {
+                seenTexts.add(txt);
+                parts.push(txt);
+              }
+            }
+          }
+        }
+        if (parts.length === 0) {
+          for (const target of targets) {
+            if (target.matches && target.matches("[data-turn-transcript], [data-talvt-turn-state]")) {
+              continue;
+            }
+            const txt = extractNodeText(target);
+            if (txt && !seenTexts.has(txt)) {
+              seenTexts.add(txt);
+              parts.push(txt);
+            }
           }
         }
         message = parts.join("\n\n").slice(0, 8000);
@@ -685,7 +758,7 @@
       return { message, media };
     };
 
-    let result = await scanOnce(containers);
+    let result = await scanOnce(containers, newestAssistant?.node);
     if (result.media.length === 0 || hasPendingImages(containers)) {
       await sleep(600);
       const freshNodes = getMessageNodes();
@@ -697,7 +770,7 @@
         }
       }
       containers = getTurnScanContainers(freshNodes, freshAssistant);
-      const retried = await scanOnce(containers);
+      const retried = await scanOnce(containers, freshAssistant?.node);
       if (retried.media.length > result.media.length || (!result.message && retried.message)) {
         result = retried;
       }
@@ -1554,6 +1627,9 @@
         "data-dot-composer",
         "data-message-id",
         "data-message-author-role",
+        "data-talvt-turn-state",
+        "data-local-conversation-final-assistant",
+        "data-final-response",
       ],
     });
   }
