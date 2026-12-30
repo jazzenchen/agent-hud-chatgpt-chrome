@@ -88,7 +88,7 @@ node scripts/ctl.mjs start
 - **Downstream commands**: `send_message`, `start_session`, `interrupt`, `focus`, `sync_quota`
 - **Reverse control (`hud_call` / `hud_result`)**:
   - Click **Copy / Inject Agent HUD Context** in the extension popup to fetch live local sessions via `hud_call("list_sessions", { scope: "recent" })` and inject them into the ChatGPT / Dot composer.
-  - When ChatGPT outputs a fenced ```` ```agenthud ```` JSON block (`list_sessions`, `send_message`, `start_session`, `get_message`, `list_models`), a **Run in Agent HUD** confirmation bar appears beneath the block with inline output and a **Send result back to chat** button.
+  - When ChatGPT outputs a fenced ```` ```agenthud ```` JSON block (`list_sessions`, `send_message`, `start_session`, `get_message`, `list_models`), a **Run in Agent HUD** confirmation bar appears beneath the block; clicking **Run in Agent HUD** executes the call and automatically sends the result back to ChatGPT (with a **Resend** fallback button).
 
 ## Environment Variables / 环境变量
 

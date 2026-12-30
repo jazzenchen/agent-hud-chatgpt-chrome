@@ -662,7 +662,7 @@
 
     const sendBackBtn = document.createElement("button");
     sendBackBtn.type = "button";
-    sendBackBtn.textContent = "Send result back to chat";
+    sendBackBtn.textContent = "Resend";
     sendBackBtn.style.display = "none";
     sendBackBtn.style.padding = "4px 10px";
     sendBackBtn.style.borderRadius = "6px";
@@ -700,19 +700,31 @@
           arguments: latestCmd.arguments,
         });
         lastResultText = formatHudResultForChat(latestCmd.method, res);
+        const sentRes = await executeSendMessage(lastResultText);
+        const sentNote = sentRes?.ok
+          ? (res?.ok ? "Completed & sent to ChatGPT" : "Error reported & sent to ChatGPT")
+          : `Auto-send failed (${sentRes?.error || "composer unavailable"}) — click Resend`;
+
         if (res?.ok) {
           const preview = JSON.stringify(res.result ?? { ok: true }, null, 2);
-          statusPre.textContent =
-            preview.length > 800 ? `${preview.slice(0, 800)}\n…` : preview;
+          const clipped = preview.length > 800 ? `${preview.slice(0, 800)}\n…` : preview;
+          statusPre.textContent = `${sentNote}\n${clipped}`;
           runBtn.textContent = "Run again";
         } else {
-          statusPre.textContent = `Error: ${res?.error || "Agent HUD call failed"}`;
+          statusPre.textContent = `${sentNote}\nError: ${res?.error || "Agent HUD call failed"}`;
           runBtn.textContent = "Retry";
         }
         sendBackBtn.style.display = "inline-block";
       } catch (err) {
-        statusPre.textContent = `Error: ${err?.message || String(err)}`;
+        const errMsg = err?.message || String(err);
+        lastResultText = formatHudResultForChat(latestCmd.method, { ok: false, error: errMsg });
+        const sentRes = await executeSendMessage(lastResultText);
+        const sentNote = sentRes?.ok
+          ? "Error reported & sent to ChatGPT"
+          : "Auto-send failed — click Resend";
+        statusPre.textContent = `${sentNote}\nError: ${errMsg}`;
         runBtn.textContent = "Retry";
+        sendBackBtn.style.display = "inline-block";
       } finally {
         runBtn.disabled = false;
       }
@@ -722,10 +734,12 @@
       if (!lastResultText) {
         return;
       }
-      const filled = await executeFillComposer(lastResultText);
-      sendBackBtn.textContent = filled.ok ? "Filled in composer" : "Composer not found";
+      sendBackBtn.disabled = true;
+      const resent = await executeSendMessage(lastResultText);
+      sendBackBtn.textContent = resent?.ok ? "Sent" : "Composer not found";
       setTimeout(() => {
-        sendBackBtn.textContent = "Send result back to chat";
+        sendBackBtn.textContent = "Resend";
+        sendBackBtn.disabled = false;
       }, 2000);
     });
 
