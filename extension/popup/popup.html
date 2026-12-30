@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Agent HUD — ChatGPT Dots</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="popup">
+      <header class="header">
+        <div class="brand">
+          <img src="../icons/icon-48.png" alt="Agent HUD Dots" class="logo" width="24" height="24" />
+          <div>
+            <h1>ChatGPT Dots</h1>
+            <p class="subtitle">Agent HUD Bridge · custom-dots</p>
+          </div>
+        </div>
+        <span id="status-pill" class="pill pill-disconnected">Disconnected</span>
+      </header>
+
+      <section class="card">
+        <div class="row">
+          <span class="label">Native Host</span>
+          <span id="native-status" class="value">Checking…</span>
+        </div>
+        <div class="row">
+          <span class="label">Agent HUD</span>
+          <span id="hud-status" class="value">Unknown</span>
+        </div>
+        <div class="row">
+          <span class="label">Events Sent</span>
+          <span id="event-count" class="value">0</span>
+        </div>
+        <p id="error-banner" class="error-banner hidden"></p>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <h2>Active Dots Sessions</h2>
+          <span id="session-count" class="badge">0</span>
+        </div>
+        <ul id="session-list" class="session-list">
+          <li class="empty">No active ChatGPT Dots tabs detected.</li>
+        </ul>
+      </section>
+
+      <footer class="actions">
+        <button id="btn-focus" type="button" class="btn btn-primary">Focus Tab</button>
+        <button id="btn-ping" type="button" class="btn btn-secondary">Test Ping</button>
+        <button id="btn-reconnect" type="button" class="btn btn-ghost">Reconnect</button>
+      </footer>
+      <p id="feedback" class="feedback" role="status" aria-live="polite"></p>
+    </main>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

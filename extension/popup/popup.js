@@ -1,0 +1,160 @@
+const statusPill = document.getElementById("status-pill");
+const nativeStatusEl = document.getElementById("native-status");
+const hudStatusEl = document.getElementById("hud-status");
+const eventCountEl = document.getElementById("event-count");
+const errorBannerEl = document.getElementById("error-banner");
+const sessionCountEl = document.getElementById("session-count");
+const sessionListEl = document.getElementById("session-list");
+const btnFocus = document.getElementById("btn-focus");
+const btnPing = document.getElementById("btn-ping");
+const btnReconnect = document.getElementById("btn-reconnect");
+const feedbackEl = document.getElementById("feedback");
+
+function setFeedback(text) {
+  feedbackEl.textContent = text;
+}
+
+function renderSessions(sessions) {
+  sessionListEl.textContent = "";
+  const entries = Object.values(sessions || {});
+  sessionCountEl.textContent = String(entries.length);
+
+  if (entries.length === 0) {
+    const empty = document.createElement("li");
+    empty.className = "empty";
+    empty.textContent = "No active ChatGPT Dots tabs detected.";
+    sessionListEl.appendChild(empty);
+    btnFocus.disabled = true;
+    return;
+  }
+
+  btnFocus.disabled = false;
+  entries.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+
+  for (const session of entries) {
+    const li = document.createElement("li");
+    li.className = "session-item";
+
+    const meta = document.createElement("div");
+    meta.className = "session-meta";
+
+    const title = document.createElement("span");
+    title.className = "session-title";
+    title.textContent = session.title || "ChatGPT Dot";
+
+    const sub = document.createElement("span");
+    sub.className = "session-id";
+    const stateLabel = session.state ? ` · ${session.state}` : "";
+    sub.textContent = `${session.sessionId.slice(0, 28)}${stateLabel}`;
+
+    meta.appendChild(title);
+    meta.appendChild(sub);
+
+    const focusBtn = document.createElement("button");
+    focusBtn.type = "button";
+    focusBtn.className = "session-focus-btn";
+    focusBtn.textContent = "Focus";
+    focusBtn.addEventListener("click", async () => {
+      try {
+        const res = await chrome.runtime.sendMessage({
+          type: "popup.focus",
+          tabId: session.tabId,
+          sessionId: session.sessionId,
+        });
+        setFeedback(res?.ok ? `Focused ${session.title || "Dots tab"}.` : (res?.error || "Focus failed."));
+      } catch (err) {
+        setFeedback(String(err));
+      }
+    });
+
+    li.appendChild(meta);
+    li.appendChild(focusBtn);
+    sessionListEl.appendChild(li);
+  }
+}
+
+function renderStatus(state) {
+  const nativeState = state?.nativeState || "disconnected";
+  const hudConnected = Boolean(state?.hudConnected);
+
+  statusPill.className = "pill";
+  if (nativeState === "connected" && hudConnected) {
+    statusPill.classList.add("pill-connected");
+    statusPill.textContent = "Connected";
+  } else if (nativeState === "connected") {
+    statusPill.classList.add("pill-connecting");
+    statusPill.textContent = "Host Only";
+  } else if (nativeState === "connecting") {
+    statusPill.classList.add("pill-connecting");
+    statusPill.textContent = "Connecting";
+  } else {
+    statusPill.classList.add("pill-disconnected");
+    statusPill.textContent = "Disconnected";
+  }
+
+  nativeStatusEl.textContent = nativeState;
+  hudStatusEl.textContent = hudConnected ? "Connected (custom-bridge.sock)" : "Fallback / Waiting";
+  eventCountEl.textContent = String(state?.eventCount || 0);
+
+  if (state?.lastError) {
+    errorBannerEl.textContent = state.lastError;
+    errorBannerEl.classList.remove("hidden");
+  } else {
+    errorBannerEl.textContent = "";
+    errorBannerEl.classList.add("hidden");
+  }
+
+  renderSessions(state?.sessions || {});
+}
+
+async function refresh() {
+  try {
+    const res = await chrome.runtime.sendMessage({ type: "popup.get_status" });
+    renderStatus(res);
+  } catch (err) {
+    setFeedback(`Unable to read status: ${err.message || err}`);
+  }
+}
+
+btnFocus.addEventListener("click", async () => {
+  try {
+    const res = await chrome.runtime.sendMessage({ type: "popup.focus" });
+    setFeedback(res?.ok ? "Focused ChatGPT Dots tab." : (res?.error || "No Dots tab found."));
+  } catch (err) {
+    setFeedback(String(err));
+  }
+});
+
+btnPing.addEventListener("click", async () => {
+  setFeedback("Pinging native host…");
+  try {
+    const res = await chrome.runtime.sendMessage({ type: "popup.ping" });
+    if (res?.ok) {
+      setFeedback(`Pong (${res.hudConnected ? "Agent HUD connected" : "bridge reachable"})`);
+    } else {
+      setFeedback(res?.error || "Ping failed.");
+    }
+    await refresh();
+  } catch (err) {
+    setFeedback(String(err));
+  }
+});
+
+btnReconnect.addEventListener("click", async () => {
+  setFeedback("Reconnecting native host…");
+  try {
+    await chrome.runtime.sendMessage({ type: "popup.reconnect" });
+    await refresh();
+    setFeedback("Reconnect triggered.");
+  } catch (err) {
+    setFeedback(String(err));
+  }
+});
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName === "session") {
+    void refresh();
+  }
+});
+
+void refresh();

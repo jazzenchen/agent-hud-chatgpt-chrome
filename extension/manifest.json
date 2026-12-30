@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "name": "Agent HUD for ChatGPT Dots",
+  "version": "0.1.0",
+  "description": "Connects ChatGPT Dots tabs to Agent HUD over Chrome Native Messaging without opening local network ports.",
+  "permissions": [
+    "nativeMessaging",
+    "tabs",
+    "storage",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://chatgpt.com/*"
+  ],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "Agent HUD — ChatGPT Dots",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*"
+      ],
+      "js": [
+        "content/dots-adapter.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
