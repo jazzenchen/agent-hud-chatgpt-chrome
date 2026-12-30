@@ -477,6 +477,12 @@
   }
 
   function buildTargetSessionUrl(targetSessionId) {
+    if (!targetSessionId || targetSessionId === "new" || targetSessionId === "chatgpt-home") {
+      return "https://chatgpt.com/";
+    }
+    if (targetSessionId === "dots-home") {
+      return "https://chatgpt.com/dots";
+    }
     if (targetSessionId.includes("~")) {
       return `https://chatgpt.com/dots/${encodeURIComponent(targetSessionId)}`;
     }
@@ -487,7 +493,35 @@
   }
 
   async function ensureTargetSession(targetSessionId, alreadyNavigated) {
-    if (!targetSessionId || targetSessionId === currentSessionId || targetSessionId === "chatgpt-home" || targetSessionId === "dots-home") {
+    if (!targetSessionId || targetSessionId === "dots-home") {
+      return { ok: true };
+    }
+    if (targetSessionId === "new" || targetSessionId === "chatgpt-home") {
+      if (location.pathname === "/" || location.pathname === "") {
+        return { ok: true };
+      }
+      const newBtn = queryFirst(SELECTORS.newChatButton);
+      if (newBtn && !newBtn.disabled) {
+        newBtn.click();
+        const deadline = Date.now() + 2500;
+        while (Date.now() < deadline) {
+          await sleep(150);
+          if (location.pathname === "/" || location.pathname === "") {
+            await waitForComposer(2000);
+            return { ok: true };
+          }
+        }
+      }
+      if (!alreadyNavigated) {
+        return {
+          ok: false,
+          needs_navigation: true,
+          target_url: "https://chatgpt.com/",
+        };
+      }
+      return { ok: true };
+    }
+    if (targetSessionId === currentSessionId) {
       return { ok: true };
     }
     const activeId = extractSessionId();

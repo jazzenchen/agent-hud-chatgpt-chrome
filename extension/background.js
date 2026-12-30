@@ -411,8 +411,9 @@ async function sendMessageWithAutoInject(tabId, payload) {
 }
 
 async function findTargetTab(sessionId) {
+  const isNewSession = sessionId === "new" || sessionId === "chatgpt-home";
   const { sessions } = await getState();
-  if (sessionId) {
+  if (sessionId && !isNewSession) {
     for (const entry of Object.values(sessions)) {
       if (entry.sessionId === sessionId) {
         try {
@@ -432,7 +433,18 @@ async function findTargetTab(sessionId) {
     return null;
   }
 
-  if (sessionId) {
+  if (isNewSession) {
+    const homeTab = allChatGptTabs.find((t) => {
+      try {
+        return new URL(t.url || "").pathname === "/";
+      } catch {
+        return false;
+      }
+    });
+    if (homeTab) {
+      return homeTab;
+    }
+  } else if (sessionId) {
     const urlMatch = allChatGptTabs.find((t) => (t.url || "").includes(sessionId));
     if (urlMatch) {
       return urlMatch;
@@ -527,7 +539,14 @@ async function dispatchCommandToTab(cmd) {
     }
   }
 
-  const targetTab = await findTargetTab(cmd?.session_id);
+  let targetTab = await findTargetTab(cmd?.session_id);
+  if (!targetTab && action === "send_message" && (cmd?.session_id === "new" || cmd?.session_id === "chatgpt-home")) {
+    targetTab = await chrome.tabs.create({ url: "https://chatgpt.com/", active: true });
+    if (targetTab && targetTab.id !== undefined) {
+      await waitForTabComplete(targetTab.id, 10000);
+      await sleep(500);
+    }
+  }
   if (!targetTab || targetTab.id === undefined) {
     return {
       type: "command_result",
