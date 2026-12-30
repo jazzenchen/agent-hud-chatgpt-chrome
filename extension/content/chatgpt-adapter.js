@@ -1146,6 +1146,36 @@
     }
   }
 
+  async function dismissBenignTipDialog() {
+    if (isDotsRoute()) {
+      return false;
+    }
+    const dialogs = Array.from(document.querySelectorAll('[role="dialog"]'));
+    for (const dialog of dialogs) {
+      if (dialog.closest('[data-dot-request-card]') || dialog.offsetParent === null) {
+        continue;
+      }
+      const buttons = Array.from(dialog.querySelectorAll("button"));
+      const dismissBtn = buttons.find((btn) => {
+        if (btn.disabled || btn.offsetParent === null) {
+          return false;
+        }
+        const text = (btn.textContent || "").trim();
+        const aria = (btn.getAttribute("aria-label") || "").trim();
+        return (
+          /^(got it|close dialog|我知道了)$/i.test(text) ||
+          /^(got it|close dialog|我知道了)$/i.test(aria)
+        );
+      });
+      if (dismissBtn) {
+        dismissBtn.click();
+        await sleep(120);
+        return true;
+      }
+    }
+    return false;
+  }
+
   async function executeSendMessage(text, options = {}) {
     const attachments = Array.isArray(options.attachments) ? options.attachments : [];
     const hasText = typeof text === "string" && text.length > 0;
@@ -1159,6 +1189,8 @@
         return nav;
       }
     }
+
+    await dismissBenignTipDialog();
 
     const composer = await waitForComposer(4000);
     if (!composer) {
