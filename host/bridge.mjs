@@ -17,6 +17,8 @@ const CAPABILITIES = {
   focus: true,
   quota: false,
   hud_call: true,
+  files: true,
+  downloads: true,
 };
 
 const BRIDGE_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -376,6 +378,9 @@ function sendCommandForCtl(cmd) {
     ...(cmd.title !== undefined ? { title: cmd.title } : {}),
     ...(cmd.require_reply ? { require_reply: true } : {}),
     ...(cmd.timeout_ms !== undefined ? { timeout_ms: cmd.timeout_ms } : {}),
+    ...(Array.isArray(cmd.attachments) && cmd.attachments.length > 0
+      ? { attachments: cmd.attachments }
+      : {}),
   };
 
   const waitMs = cmd.require_reply

@@ -66,6 +66,8 @@
   let lastObservedUrl = location.href;
   let evalScheduled = false;
   let observer = null;
+  const discoveredSidebarSessions = new Set();
+  const downloadedMediaKeys = new Set();
 
   function queryFirst(selectors, root = document) {
     for (const sel of selectors) {
@@ -252,14 +254,272 @@
     let count = 0;
     let lastKey = "";
     let lastText = "";
+    let lastNode = null;
     for (let i = 0; i < nodes.length; i += 1) {
       if (classifyNode(nodes[i]) === "assistant") {
         count += 1;
         lastKey = getNodeKey(nodes[i], i);
         lastText = extractNodeText(nodes[i]);
+        lastNode = nodes[i];
       }
     }
-    return { count, lastKey, lastText };
+    return { count, lastKey, lastText, lastNode };
+  }
+
+  function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+      reader.onerror = () => reject(reader.error || new Error("FileReader failed"));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function resolveMediaUrl(url) {
+    if (!url || typeof url !== "string") {
+      return null;
+    }
+    if (url.startsWith("blob:")) {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return null;
+        const blob = await res.blob();
+        if (blob.size === 0 || blob.size > 25 * 1024 * 1024) {
+          return null;
+        }
+        const dataUrl = await blobToDataUrl(blob);
+        if (!dataUrl) return null;
+        return { url: dataUrl, mime: blob.type || "" };
+      } catch {
+        return null;
+      }
+    }
+    if (url.startsWith("https://") || url.startsWith("http://") || url.startsWith("data:")) {
+      return { url, mime: "" };
+    }
+    return null;
+  }
+
+  function isLikelyAvatarOrIcon(img, src) {
+    const alt = (img.getAttribute("alt") || "").toLowerCase();
+    const cls = (img.className || "").toString().toLowerCase();
+    const lowSrc = src.toLowerCase();
+    if (lowSrc.startsWith("data:image/svg+xml")) return true;
+    if (/avatar|favicon|profile[-_]?pic|emoji/.test(alt) || /avatar|favicon/.test(cls)) return true;
+    if (/\/avatars?\/|gravatar|favicon/.test(lowSrc)) return true;
+    return false;
+  }
+
+  async function collectGeneratedMedia(node) {
+    if (!node || !node.querySelectorAll) {
+      return [];
+    }
+    const results = [];
+    const seen = new Set();
+
+    const imgs = Array.from(node.querySelectorAll("img"));
+    for (const img of imgs) {
+      if (img.closest('[data-agenthud-bar="true"]')) continue;
+      const src = img.currentSrc || img.src || "";
+      if (!src || seen.has(src) || isLikelyAvatarOrIcon(img, src)) continue;
+      const largeNatural = img.naturalWidth >= 128 && img.naturalHeight >= 128;
+      const largeRendered = img.width >= 128 && img.height >= 128;
+      if (!largeNatural && !largeRendered) continue;
+      seen.add(src);
+      const resolved = await resolveMediaUrl(src);
+      if (resolved) {
+        results.push({
+          url: resolved.url,
+          name: (img.getAttribute("alt") || "").replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 48) || "",
+          mime: resolved.mime || "image/png",
+          kind: "image",
+        });
+      }
+    }
+
+    const videos = Array.from(node.querySelectorAll("video"));
+    for (const video of videos) {
+      if (video.closest('[data-agenthud-bar="true"]')) continue;
+      const src = video.currentSrc || video.src || video.querySelector("source[src]")?.src || "";
+      if (!src || seen.has(src)) continue;
+      seen.add(src);
+      const resolved = await resolveMediaUrl(src);
+      if (resolved) {
+        results.push({
+          url: resolved.url,
+          name: "",
+          mime: resolved.mime || "video/mp4",
+          kind: "video",
+        });
+      }
+    }
+
+    const links = Array.from(node.querySelectorAll("a[download][href]"));
+    for (const link of links) {
+      if (link.closest('[data-agenthud-bar="true"]')) continue;
+      const href = link.href || "";
+      if (!href || seen.has(href)) continue;
+      seen.add(href);
+      const resolved = await resolveMediaUrl(href);
+      if (resolved) {
+        results.push({
+          url: resolved.url,
+          name: (link.getAttribute("download") || link.textContent || "").trim().slice(0, 80),
+          mime: resolved.mime || "application/octet-stream",
+          kind: "file",
+        });
+      }
+    }
+
+    return results;
+  }
+
+  function decodeBase64ToFile(att) {
+    const binary = atob(att.base64 || "");
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const safeName = (att.name || "attachment.bin").replace(/[/\\]/g, "_");
+    return new File([bytes], safeName, { type: att.mime || "application/octet-stream" });
+  }
+
+  async function attachFilesToComposer(attachments, composer) {
+    if (!Array.isArray(attachments) || attachments.length === 0) {
+      return true;
+    }
+    const dt = new DataTransfer();
+    for (const att of attachments) {
+      if (!att || typeof att.base64 !== "string") continue;
+      dt.items.add(decodeBase64ToFile(att));
+    }
+    if (dt.files.length === 0) {
+      return false;
+    }
+
+    const dotContainer = composer?.closest(SELECTORS.dotComposerContainer);
+    const formContainer = composer?.closest("form");
+    const fileInput =
+      dotContainer?.querySelector('input[type="file"]') ||
+      formContainer?.querySelector('input[type="file"]') ||
+      document.querySelector('input[type="file"]');
+
+    if (fileInput) {
+      fileInput.files = dt.files;
+      fileInput.dispatchEvent(new Event("input", { bubbles: true }));
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    } else if (composer) {
+      composer.focus();
+      const pasteEvent = new ClipboardEvent("paste", {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: dt,
+      });
+      composer.dispatchEvent(pasteEvent);
+      const dropEvent = new DragEvent("drop", {
+        bubbles: true,
+        cancelable: true,
+        dataTransfer: dt,
+      });
+      composer.dispatchEvent(dropEvent);
+    }
+
+    await sleep(400);
+    return true;
+  }
+
+  function extractSessionIdFromHref(href) {
+    if (!href || typeof href !== "string") {
+      return null;
+    }
+    let pathname = href;
+    try {
+      pathname = new URL(href, location.origin).pathname;
+    } catch {
+      // Keep raw pathname.
+    }
+    const dotMatch = pathname.match(/^\/dots\/([^/?#]+)/);
+    if (dotMatch && dotMatch[1]) {
+      return sanitizeSessionId(decodeURIComponent(dotMatch[1]));
+    }
+    const convMatch = pathname.match(/\/c\/([^/?#]+)/);
+    if (convMatch && convMatch[1]) {
+      return sanitizeSessionId(decodeURIComponent(convMatch[1]));
+    }
+    const gptMatch = pathname.match(/^\/g\/([^/?#]+)/);
+    if (gptMatch && gptMatch[1]) {
+      return sanitizeSessionId(`gpt-${decodeURIComponent(gptMatch[1])}`);
+    }
+    return null;
+  }
+
+  async function scanSidebarSessions() {
+    const links = Array.from(document.querySelectorAll('a[href*="/c/"], a[href*="/g/"], a[href*="/dots/"]'));
+    let synced = 0;
+    for (const link of links) {
+      if (synced >= 20) break;
+      const href = link.getAttribute("href") || "";
+      const sessionId = extractSessionIdFromHref(href);
+      if (!sessionId || sessionId === currentSessionId || discoveredSidebarSessions.has(sessionId)) {
+        continue;
+      }
+      discoveredSidebarSessions.add(sessionId);
+      synced += 1;
+      const title =
+        (link.textContent || link.getAttribute("title") || "").replace(/\s+/g, " ").trim().slice(0, 120) ||
+        `ChatGPT (${sessionId.slice(0, 8)})`;
+      await emitEvent({
+        type: "session.created",
+        session_id: sessionId,
+        title,
+      });
+    }
+  }
+
+  function buildTargetSessionUrl(targetSessionId) {
+    if (targetSessionId.includes("~")) {
+      return `https://chatgpt.com/dots/${encodeURIComponent(targetSessionId)}`;
+    }
+    if (targetSessionId.startsWith("gpt-")) {
+      return `https://chatgpt.com/g/${encodeURIComponent(targetSessionId.slice(4))}`;
+    }
+    return `https://chatgpt.com/c/${encodeURIComponent(targetSessionId)}`;
+  }
+
+  async function ensureTargetSession(targetSessionId, alreadyNavigated) {
+    if (!targetSessionId || targetSessionId === currentSessionId || targetSessionId === "chatgpt-home" || targetSessionId === "dots-home") {
+      return { ok: true };
+    }
+    const activeId = extractSessionId();
+    if (activeId === targetSessionId) {
+      currentSessionId = activeId;
+      return { ok: true };
+    }
+
+    const links = Array.from(document.querySelectorAll('a[href*="/c/"], a[href*="/g/"], a[href*="/dots/"]'));
+    const matchLink = links.find((a) => extractSessionIdFromHref(a.getAttribute("href") || "") === targetSessionId);
+    if (matchLink) {
+      matchLink.click();
+      const deadline = Date.now() + 3000;
+      while (Date.now() < deadline) {
+        await sleep(150);
+        if (extractSessionId() === targetSessionId) {
+          currentSessionId = targetSessionId;
+          await waitForComposer(2000);
+          return { ok: true };
+        }
+      }
+    }
+
+    if (!alreadyNavigated) {
+      return {
+        ok: false,
+        needs_navigation: true,
+        target_url: buildTargetSessionUrl(targetSessionId),
+      };
+    }
+
+    return { ok: true };
   }
 
   async function waitForAssistantReply(beforeSnapshot, timeoutMs) {
@@ -503,8 +763,23 @@
         turn_id: completedTurnId,
         message,
       });
+      if (newestAssistant && !downloadedMediaKeys.has(newestAssistant.key)) {
+        downloadedMediaKeys.add(newestAssistant.key);
+        const media = await collectGeneratedMedia(newestAssistant.node);
+        if (media.length > 0) {
+          try {
+            await chrome.runtime.sendMessage({
+              type: "chatgpt.download_media",
+              sessionId: currentSessionId,
+              media,
+            });
+          } catch {
+            // Ignore download notification error.
+          }
+        }
+      }
     } else if (!streamingNow && newestAssistant && newestAssistant.key !== lastAssistantMessageKey) {
-      // Proactive update pushed without a preceding user turn (common in ChatGPT Dots).
+      // Proactive update pushed without a preceding user turn (common in ChatGPT Dot).
       lastAssistantMessageKey = newestAssistant.key;
       turnCounter += 1;
       const proactiveTurnId = `turn_${Date.now()}_${turnCounter}`;
@@ -529,6 +804,7 @@
     }
 
     scanAgentHudBlocks();
+    void scanSidebarSessions();
   }
 
   function scheduleEvaluation() {
@@ -837,9 +1113,19 @@
   }
 
   async function executeSendMessage(text, options = {}) {
-    if (!text || typeof text !== "string") {
-      return { ok: false, session_id: currentSessionId || "", error: "Message text is required" };
+    const attachments = Array.isArray(options.attachments) ? options.attachments : [];
+    const hasText = typeof text === "string" && text.length > 0;
+    if (!hasText && attachments.length === 0) {
+      return { ok: false, session_id: currentSessionId || "", error: "Message text or attachments required" };
     }
+
+    if (options.target_session_id) {
+      const nav = await ensureTargetSession(options.target_session_id, Boolean(options.already_navigated));
+      if (!nav.ok && nav.needs_navigation) {
+        return nav;
+      }
+    }
+
     const composer = await waitForComposer(4000);
     if (!composer) {
       return {
@@ -852,7 +1138,13 @@
     const requireReply = Boolean(options.require_reply);
     const beforeSnapshot = requireReply ? getAssistantSnapshot() : null;
 
-    setComposerValue(composer, text);
+    if (attachments.length > 0) {
+      await attachFilesToComposer(attachments, composer);
+    }
+
+    if (hasText) {
+      setComposerValue(composer, text);
+    }
 
     // Wait briefly for ProseMirror/React to enable the Send button.
     let sendBtn = null;
@@ -899,6 +1191,7 @@
 
     if (waited.key) {
       lastAssistantMessageKey = waited.key;
+      downloadedMediaKeys.add(waited.key);
     }
     isStreaming = false;
     const completedTurnId = currentTurnId || `turn_${Date.now()}`;
@@ -912,10 +1205,14 @@
       });
     }
 
+    const latestSnap = getAssistantSnapshot();
+    const media = latestSnap.lastNode ? await collectGeneratedMedia(latestSnap.lastNode) : [];
+
     return {
       ok: true,
       session_id: finalSessionId,
       reply: waited.reply,
+      ...(media.length > 0 ? { media } : {}),
     };
   }
 
@@ -958,10 +1255,11 @@
       return { ok: true, session_id: "" };
     }
 
-    if (cmd?.text) {
-      return await executeSendMessage(cmd.text, {
+    if (cmd?.text || (Array.isArray(cmd?.attachments) && cmd.attachments.length > 0)) {
+      return await executeSendMessage(cmd.text || "", {
         require_reply: Boolean(cmd.require_reply),
         timeout_ms: cmd.timeout_ms,
+        attachments: cmd.attachments,
       });
     }
 
@@ -974,9 +1272,12 @@
     }
 
     if (cmd.action === "send_message") {
-      return await executeSendMessage(cmd.text, {
+      return await executeSendMessage(cmd.text || "", {
         require_reply: Boolean(cmd.require_reply),
         timeout_ms: cmd.timeout_ms,
+        attachments: cmd.attachments,
+        target_session_id: cmd.session_id || "",
+        already_navigated: Boolean(cmd._navigated),
       });
     }
     if (cmd.action === "fill_composer") {

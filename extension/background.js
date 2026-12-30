@@ -13,6 +13,8 @@ const CAPABILITIES = {
   focus: true,
   quota: false,
   hud_call: true,
+  files: true,
+  downloads: true,
 };
 
 const DEFAULT_STORAGE = {
@@ -248,6 +250,150 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function sanitizePathSegment(raw, fallback) {
+  const cleaned = String(raw || "")
+    .replace(/[^a-zA-Z0-9._~-]+/g, "_")
+    .replace(/^\.+/, "")
+    .slice(0, 80);
+  return cleaned || fallback;
+}
+
+function guessExtensionFromMime(mime, kind) {
+  const m = String(mime || "").toLowerCase();
+  if (m.includes("png")) return ".png";
+  if (m.includes("jpeg") || m.includes("jpg")) return ".jpg";
+  if (m.includes("webp")) return ".webp";
+  if (m.includes("gif")) return ".gif";
+  if (m.includes("mp4")) return ".mp4";
+  if (m.includes("webm")) return ".webm";
+  if (m.includes("pdf")) return ".pdf";
+  if (m.includes("json")) return ".json";
+  if (m.includes("csv")) return ".csv";
+  if (m.includes("markdown")) return ".md";
+  if (m.includes("text/plain")) return ".txt";
+  if (kind === "image") return ".png";
+  if (kind === "video") return ".mp4";
+  return ".bin";
+}
+
+async function waitForDownloadComplete(downloadId, timeoutMs = 30000) {
+  const existing = await chrome.downloads.search({ id: downloadId });
+  if (existing[0]?.state === "complete") {
+    return existing[0];
+  }
+  if (existing[0]?.state === "interrupted") {
+    return null;
+  }
+
+  return await new Promise((resolve) => {
+    let settled = false;
+    const finish = (item) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      chrome.downloads.onChanged.removeListener(onChanged);
+      resolve(item);
+    };
+
+    const onChanged = (delta) => {
+      if (delta.id !== downloadId || !delta.state?.current) {
+        return;
+      }
+      if (delta.state.current === "complete") {
+        void (async () => {
+          try {
+            const items = await chrome.downloads.search({ id: downloadId });
+            finish(items[0] || null);
+          } catch {
+            finish(null);
+          }
+        })();
+      } else if (delta.state.current === "interrupted") {
+        finish(null);
+      }
+    };
+
+    const timer = setTimeout(() => {
+      void (async () => {
+        try {
+          const items = await chrome.downloads.search({ id: downloadId });
+          finish(items[0]?.state === "complete" ? items[0] : null);
+        } catch {
+          finish(null);
+        }
+      })();
+    }, timeoutMs);
+
+    chrome.downloads.onChanged.addListener(onChanged);
+  });
+}
+
+async function downloadMediaItems(sessionId, mediaItems) {
+  if (!Array.isArray(mediaItems) || mediaItems.length === 0) {
+    return [];
+  }
+  const safeSession = sanitizePathSegment(sessionId, "session");
+  const downloaded = [];
+
+  for (let i = 0; i < mediaItems.length; i += 1) {
+    const entry = mediaItems[i];
+    if (!entry || typeof entry.url !== "string" || !entry.url) {
+      continue;
+    }
+    const ext = guessExtensionFromMime(entry.mime, entry.kind);
+    const rawName = entry.name || `${entry.kind || "file"}_${Date.now()}_${i + 1}${ext}`;
+    const safeName = sanitizePathSegment(rawName, `media_${Date.now()}_${i + 1}${ext}`);
+    const filename = `agent-hud/${AGENT_ID}/${safeSession}/${safeName}`;
+
+    try {
+      const downloadId = await chrome.downloads.download({
+        url: entry.url,
+        filename,
+        saveAs: false,
+        conflictAction: "uniquify",
+      });
+      if (typeof downloadId !== "number") {
+        continue;
+      }
+      const item = await waitForDownloadComplete(downloadId, 30000);
+      if (item && item.filename) {
+        downloaded.push({
+          path: item.filename,
+          name: item.filename.split(/[\\/]/).pop() || safeName,
+          ...(item.mime || entry.mime ? { mime: item.mime || entry.mime } : {}),
+          ...(entry.kind ? { kind: entry.kind } : {}),
+        });
+      }
+    } catch {
+      // Skip failed individual media download without failing the entire command.
+    }
+  }
+
+  return downloaded;
+}
+
+async function waitForTabComplete(tabId, timeoutMs = 10000) {
+  return await new Promise((resolve) => {
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+      resolve(ok);
+    };
+
+    const onUpdated = (updatedId, changeInfo) => {
+      if (updatedId === tabId && changeInfo.status === "complete") {
+        finish(true);
+      }
+    };
+
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    chrome.tabs.onUpdated.addListener(onUpdated);
+  });
+}
+
 async function sendMessageWithAutoInject(tabId, payload) {
   try {
     return await chrome.tabs.sendMessage(tabId, payload);
@@ -357,12 +503,17 @@ async function dispatchCommandToTab(cmd) {
         type: "chatgpt.command",
         command: cmd,
       });
+      const files =
+        Array.isArray(res?.media) && res.media.length > 0
+          ? await downloadMediaItems(res.session_id || cmd?.session_id || "default", res.media)
+          : [];
       return {
         type: "command_result",
         id: cmdId,
         ok: Boolean(res?.ok),
         session_id: res?.session_id || cmd?.session_id || "",
         ...(res?.reply !== undefined ? { reply: String(res.reply) } : {}),
+        ...(files.length > 0 ? { files } : {}),
         ...(res?.error ? { error: String(res.error) } : {}),
       };
     } catch {
@@ -399,16 +550,30 @@ async function dispatchCommandToTab(cmd) {
   }
 
   try {
-    const res = await sendMessageWithAutoInject(targetTab.id, {
+    let res = await sendMessageWithAutoInject(targetTab.id, {
       type: "chatgpt.command",
       command: cmd,
     });
+    if (res?.needs_navigation && res?.target_url) {
+      await chrome.tabs.update(targetTab.id, { url: res.target_url });
+      await waitForTabComplete(targetTab.id, 10000);
+      await sleep(500);
+      res = await sendMessageWithAutoInject(targetTab.id, {
+        type: "chatgpt.command",
+        command: { ...cmd, _navigated: true },
+      });
+    }
+    const files =
+      Array.isArray(res?.media) && res.media.length > 0
+        ? await downloadMediaItems(res.session_id || cmd?.session_id || "default", res.media)
+        : [];
     return {
       type: "command_result",
       id: cmdId,
       ok: Boolean(res?.ok),
       session_id: res?.session_id || cmd?.session_id || "",
       ...(res?.reply !== undefined ? { reply: String(res.reply) } : {}),
+      ...(files.length > 0 ? { files } : {}),
       ...(res?.error ? { error: String(res.error) } : {}),
     };
   } catch (err) {
@@ -726,6 +891,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         await patchState({ sessions });
       }
       sendResponse({ ok: true });
+      return;
+    }
+
+    if (message.type === "chatgpt.download_media") {
+      const files = await downloadMediaItems(message.sessionId || "default", message.media || []);
+      sendResponse({ ok: true, files });
       return;
     }
 
