@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Agent HUD for ChatGPT",
-  "version": "0.2.0",
+  "version": "0.0.1",
   "description": "Connects ChatGPT (conversations and Dot) tabs to Agent HUD over Chrome Native Messaging without opening local network ports.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAlBUwuV6JGKLeMRkA9oj2112it61Rk1mkktE9i9CNcq+qDaqH5H9SaPR+9wJLABFEPf3IuRAEvJmEA5FdC9fghPdOyfp4UYagowV8CoLloZzYOEn1SaYpj6JwuBeOQVpSc1qM/rAP77WLPiFz7iAvoe7BQjM5sKMzzMeZn7y4D/HE2mUzoeUh6gCoGv4ZNEPGZHn45tKrbNLbiVkTeEQc53KvzksBql3wmE6ZtvIKxnvbzNEzVmhmixd9X41b48hb/Cb4dPBHG0PBNHr/+KUUllNA4hGIWbLhKcSGg7xaWbHgc8/yhByipGRUpUSQIBfUt7PREkJXPST14TtFfggkhwIDAQAB",
   "permissions": [
