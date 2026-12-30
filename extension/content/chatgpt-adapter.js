@@ -67,6 +67,8 @@
   let lastWaitingCardKey = null;
   let lastObservedUrl = location.href;
   let evalScheduled = false;
+  let streamingPollTimer = null;
+  let awaitingTurnStartUntil = 0;
   let observer = null;
   const discoveredSidebarSessions = new Set();
   const downloadedMediaKeys = new Set();
@@ -576,43 +578,22 @@
     return { ok: true };
   }
 
-  async function waitForAssistantReply(beforeSnapshot, timeoutMs) {
-    const maxWaitMs = Math.max(15000, (Number(timeoutMs) || 120000) - 4000);
-    const deadline = Date.now() + maxWaitMs;
-    const pollIntervalMs = 300;
-    const stableThresholdMs = 1500;
-
-    let sawChange = false;
-    let lastObservedText = "";
-    let lastObservedKey = "";
-    let stableSince = 0;
-
-    while (Date.now() < deadline) {
-      await sleep(pollIntervalMs);
-      const current = getAssistantSnapshot();
-      const streamingNow = detectStreaming();
-
-      const hasNewReply =
-        (current.count > beforeSnapshot.count && current.lastText.length > 0) ||
-        (current.lastKey && current.lastKey !== beforeSnapshot.lastKey && current.lastText.length > 0) ||
-        (current.lastText.length > 0 && current.lastText !== beforeSnapshot.lastText);
-
-      if (hasNewReply) {
-        sawChange = true;
-        lastObservedKey = current.lastKey;
-        if (current.lastText !== lastObservedText) {
-          lastObservedText = current.lastText;
-          stableSince = Date.now();
-        } else if (!streamingNow && stableSince > 0 && Date.now() - stableSince >= stableThresholdMs) {
-          return { ok: true, reply: lastObservedText, key: lastObservedKey };
-        }
+  function ensureStreamingPoll() {
+    const shouldPoll = isStreaming || Date.now() < awaitingTurnStartUntil;
+    if (!shouldPoll) {
+      if (streamingPollTimer) {
+        clearTimeout(streamingPollTimer);
+        streamingPollTimer = null;
       }
+      return;
     }
-
-    if (sawChange && lastObservedText) {
-      return { ok: true, reply: lastObservedText, key: lastObservedKey, partial: true };
+    if (streamingPollTimer) {
+      return;
     }
-    return { ok: false, error: "Timed out waiting for reply" };
+    streamingPollTimer = setTimeout(() => {
+      streamingPollTimer = null;
+      void evaluateState();
+    }, 1000);
   }
 
   function detectStreaming() {
@@ -665,13 +646,14 @@
     return null;
   }
 
-  async function emitEvent(event) {
+  async function emitEvent(event, media = []) {
     try {
       await chrome.runtime.sendMessage({
         type: "chatgpt.event",
         event,
         title: extractTitle(event.session_id),
         url: location.href,
+        ...(Array.isArray(media) && media.length > 0 ? { media } : {}),
       });
     } catch {
       // Extension context may be reloading; ignore cleanly.
@@ -777,9 +759,11 @@
 
     if (newestUser && newestUser.key !== lastUserMessageKey) {
       lastUserMessageKey = newestUser.key;
+      awaitingTurnStartUntil = 0;
       turnCounter += 1;
       currentTurnId = `turn_${Date.now()}_${turnCounter}`;
       isStreaming = true;
+      ensureStreamingPoll();
       await emitEvent({
         type: "session.turn.started",
         session_id: currentSessionId,
@@ -790,11 +774,13 @@
     }
 
     if (streamingNow && !isStreaming) {
+      awaitingTurnStartUntil = 0;
       isStreaming = true;
       if (!currentTurnId) {
         turnCounter += 1;
         currentTurnId = `turn_${Date.now()}_${turnCounter}`;
       }
+      ensureStreamingPoll();
       await emitEvent({
         type: "session.turn.started",
         session_id: currentSessionId,
@@ -805,44 +791,48 @@
 
     if (!streamingNow && isStreaming) {
       isStreaming = false;
+      ensureStreamingPoll();
       const completedTurnId = currentTurnId || `turn_${Date.now()}`;
       currentTurnId = null;
       const message = newestAssistant ? extractNodeText(newestAssistant.node) : "";
+      let media = [];
       if (newestAssistant) {
         lastAssistantMessageKey = newestAssistant.key;
-      }
-      await emitEvent({
-        type: "session.turn.completed",
-        session_id: currentSessionId,
-        turn_id: completedTurnId,
-        message,
-      });
-      if (newestAssistant && !downloadedMediaKeys.has(newestAssistant.key)) {
-        downloadedMediaKeys.add(newestAssistant.key);
-        const media = await collectGeneratedMedia(newestAssistant.node);
-        if (media.length > 0) {
-          try {
-            await chrome.runtime.sendMessage({
-              type: "chatgpt.download_media",
-              sessionId: currentSessionId,
-              media,
-            });
-          } catch {
-            // Ignore download notification error.
-          }
+        if (!downloadedMediaKeys.has(newestAssistant.key)) {
+          downloadedMediaKeys.add(newestAssistant.key);
+          media = await collectGeneratedMedia(newestAssistant.node);
         }
       }
+      await emitEvent(
+        {
+          type: "session.turn.completed",
+          session_id: currentSessionId,
+          turn_id: completedTurnId,
+          message,
+        },
+        media
+      );
     } else if (!streamingNow && newestAssistant && newestAssistant.key !== lastAssistantMessageKey) {
       // Proactive update pushed without a preceding user turn (common in ChatGPT Dot).
       lastAssistantMessageKey = newestAssistant.key;
       turnCounter += 1;
       const proactiveTurnId = `turn_${Date.now()}_${turnCounter}`;
-      await emitEvent({
-        type: "session.turn.completed",
-        session_id: currentSessionId,
-        turn_id: proactiveTurnId,
-        message: extractNodeText(newestAssistant.node),
-      });
+      let media = [];
+      if (!downloadedMediaKeys.has(newestAssistant.key)) {
+        downloadedMediaKeys.add(newestAssistant.key);
+        media = await collectGeneratedMedia(newestAssistant.node);
+      }
+      await emitEvent(
+        {
+          type: "session.turn.completed",
+          session_id: currentSessionId,
+          turn_id: proactiveTurnId,
+          message: extractNodeText(newestAssistant.node),
+        },
+        media
+      );
+    } else if (isStreaming || Date.now() < awaitingTurnStartUntil) {
+      ensureStreamingPoll();
     }
 
     const waiting = detectWaitingCard();
@@ -1221,9 +1211,6 @@
       };
     }
 
-    const requireReply = Boolean(options.require_reply);
-    const beforeSnapshot = requireReply ? getAssistantSnapshot() : null;
-
     if (attachments.length > 0) {
       await attachFilesToComposer(attachments, composer);
     }
@@ -1258,48 +1245,11 @@
       );
     }
 
+    awaitingTurnStartUntil = Date.now() + 15000;
+    ensureStreamingPoll();
     scheduleEvaluation();
     const sessionId = currentSessionId || extractSessionId() || "";
-
-    if (!requireReply) {
-      return { ok: true, session_id: sessionId };
-    }
-
-    const waited = await waitForAssistantReply(beforeSnapshot, options.timeout_ms);
-    const finalSessionId = currentSessionId || extractSessionId() || sessionId;
-    if (!waited.ok) {
-      return {
-        ok: false,
-        session_id: finalSessionId,
-        error: waited.error || "Timed out waiting for reply",
-      };
-    }
-
-    if (waited.key) {
-      lastAssistantMessageKey = waited.key;
-      downloadedMediaKeys.add(waited.key);
-    }
-    isStreaming = false;
-    const completedTurnId = currentTurnId || `turn_${Date.now()}`;
-    currentTurnId = null;
-    if (finalSessionId) {
-      await emitEvent({
-        type: "session.turn.completed",
-        session_id: finalSessionId,
-        turn_id: completedTurnId,
-        message: waited.reply,
-      });
-    }
-
-    const latestSnap = getAssistantSnapshot();
-    const media = latestSnap.lastNode ? await collectGeneratedMedia(latestSnap.lastNode) : [];
-
-    return {
-      ok: true,
-      session_id: finalSessionId,
-      reply: waited.reply,
-      ...(media.length > 0 ? { media } : {}),
-    };
+    return { ok: true, session_id: sessionId };
   }
 
   async function executeInterrupt() {

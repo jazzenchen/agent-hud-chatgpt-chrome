@@ -697,23 +697,31 @@ async function recordAndForwardEvent(tabId, event, meta = {}) {
     return;
   }
 
+  let outgoingEvent = event;
+  if (Array.isArray(meta.media) && meta.media.length > 0) {
+    const files = await downloadMediaItems(event.session_id, meta.media);
+    if (files.length > 0) {
+      outgoingEvent = { ...event, files };
+    }
+  }
+
   const state = await getState();
   const sessions = { ...(state.sessions || {}) };
   const tabKey = String(tabId);
 
-  if (event.type === "session.ended") {
+  if (outgoingEvent.type === "session.ended") {
     delete sessions[tabKey];
   } else {
     const prev = sessions[tabKey] || {};
     let sessionState = prev.state || "idle";
-    if (event.type === "session.turn.started") sessionState = "running";
-    else if (event.type === "session.turn.completed") sessionState = "idle";
-    else if (event.type === "session.waiting") sessionState = "waiting";
+    if (outgoingEvent.type === "session.turn.started") sessionState = "running";
+    else if (outgoingEvent.type === "session.turn.completed") sessionState = "idle";
+    else if (outgoingEvent.type === "session.waiting") sessionState = "waiting";
 
     sessions[tabKey] = {
       tabId,
-      sessionId: event.session_id,
-      title: event.title || meta.title || prev.title || AGENT_NAME,
+      sessionId: outgoingEvent.session_id,
+      title: outgoingEvent.title || meta.title || prev.title || AGENT_NAME,
       url: meta.url || prev.url || "",
       state: sessionState,
       updatedAt: Date.now(),
@@ -721,7 +729,7 @@ async function recordAndForwardEvent(tabId, event, meta = {}) {
   }
 
   await ensureNativeConnected();
-  const sent = sendToNative({ type: "event", event });
+  const sent = sendToNative({ type: "event", event: outgoingEvent });
   await patchState({
     sessions,
     eventCount: sent ? (state.eventCount || 0) + 1 : state.eventCount || 0,
@@ -888,6 +896,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         await recordAndForwardEvent(tabId, message.event, {
           title: message.title || sender.tab?.title,
           url: message.url || sender.tab?.url,
+          media: message.media,
         });
       }
       sendResponse({ ok: true });
