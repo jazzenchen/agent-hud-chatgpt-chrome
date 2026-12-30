@@ -16,6 +16,7 @@ const CAPABILITIES = {
   interrupt: true,
   focus: true,
   quota: false,
+  hud_call: true,
 };
 
 const BRIDGE_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -179,7 +180,7 @@ function handleHudLine(line) {
     return;
   }
 
-  if (msg && msg.type === "command") {
+  if (msg && (msg.type === "command" || msg.type === "hud_result" || msg.type === "status" || msg.type === "hello_ack")) {
     writeNativeMessage(msg);
   }
 }
@@ -298,6 +299,19 @@ function handleNativeMessage(msg) {
       provider: msg.provider || "chatgpt",
       quota: msg.quota || {},
     });
+    return;
+  }
+
+  if (msg.type === "hud_call") {
+    const sent = writeHudLine(msg);
+    if (!sent) {
+      writeNativeMessage({
+        type: "hud_result",
+        id: msg.id || "",
+        ok: false,
+        error: "Agent HUD is not connected",
+      });
+    }
     return;
   }
 

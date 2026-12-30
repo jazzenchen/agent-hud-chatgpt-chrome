@@ -12,6 +12,7 @@ const CAPABILITIES = {
   interrupt: true,
   focus: true,
   quota: false,
+  hud_call: true,
 };
 
 const DEFAULT_STORAGE = {
@@ -29,6 +30,7 @@ const DEFAULT_STORAGE = {
 // Non-serializable runtime handles; all persistent state lives in chrome.storage.session.
 let nativePort = null;
 const pendingPings = new Map();
+const pendingHudCalls = new Map();
 
 function detectBrowserName() {
   const ua = navigator.userAgent || "";
@@ -138,6 +140,13 @@ function resolvePendingPings(result) {
   }
 }
 
+function rejectPendingHudCalls(error) {
+  for (const [id, resolver] of pendingHudCalls.entries()) {
+    pendingHudCalls.delete(id);
+    resolver({ ok: false, id, error });
+  }
+}
+
 async function connectHost(hostName, allowFallback) {
   await patchState({
     nativeState: "connecting",
@@ -171,6 +180,7 @@ async function connectHost(hostName, allowFallback) {
         }
 
         resolvePendingPings({ ok: false, error: errMsg });
+        rejectPendingHudCalls(errMsg);
         await patchState({
           nativeState: "disconnected",
           activeHost: "",
@@ -476,6 +486,20 @@ async function handleNativeMessage(msg) {
     return;
   }
 
+  if (msg.type === "hud_result") {
+    const resolver = pendingHudCalls.get(msg.id);
+    if (resolver) {
+      pendingHudCalls.delete(msg.id);
+      resolver({
+        ok: Boolean(msg.ok),
+        id: msg.id,
+        ...(msg.result !== undefined ? { result: msg.result } : {}),
+        ...(msg.error ? { error: String(msg.error) } : {}),
+      });
+    }
+    return;
+  }
+
   if (msg.type === "command") {
     const result = await dispatchCommandToTab(msg);
     sendToNative(result);
@@ -516,6 +540,72 @@ async function recordAndForwardEvent(tabId, event, meta = {}) {
     sessions,
     eventCount: sent ? (state.eventCount || 0) + 1 : state.eventCount || 0,
   });
+}
+
+async function callHud(method, args = {}) {
+  const ok = await ensureNativeConnected();
+  if (!ok) {
+    const state = await getState();
+    return { ok: false, error: state.lastError || "Agent HUD bridge unavailable" };
+  }
+
+  const id = `hud_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  return await new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      if (pendingHudCalls.has(id)) {
+        pendingHudCalls.delete(id);
+        resolve({ ok: false, id, error: "Agent HUD call timed out" });
+      }
+    }, 20000);
+
+    pendingHudCalls.set(id, (result) => {
+      clearTimeout(timer);
+      resolve(result);
+    });
+
+    const sent = sendToNative({
+      type: "hud_call",
+      id,
+      method,
+      arguments: args && typeof args === "object" ? args : {},
+    });
+    if (!sent) {
+      clearTimeout(timer);
+      pendingHudCalls.delete(id);
+      resolve({ ok: false, id, error: "Failed to post hud_call to native host" });
+    }
+  });
+}
+
+function formatHudContextPrompt(listResult) {
+  const rawSessions = Array.isArray(listResult?.sessions)
+    ? listResult.sessions
+    : Array.isArray(listResult)
+      ? listResult
+      : [];
+  const lines = [
+    "[Agent HUD Local Sessions]",
+  ];
+  if (rawSessions.length === 0) {
+    lines.push("- (No recent local sessions found)");
+  } else {
+    for (const s of rawSessions.slice(0, 12)) {
+      const id = s.session_id || s.sessionId || s.id || "unknown";
+      const agent = s.agent?.name || s.agent_name || s.agent || "agent";
+      const title = (s.title || s.name || "").replace(/\s+/g, " ").trim().slice(0, 60);
+      const status = s.status || s.delivery?.status || "";
+      lines.push(`- ${id} [${agent}]${title ? ` ${title}` : ""}${status ? ` (${status})` : ""}`);
+    }
+  }
+  lines.push(
+    "",
+    "When you want to control a local agent via Agent HUD, output a fenced `agenthud` JSON block (the user will confirm before running):",
+    "```agenthud",
+    '{"method":"send_message","arguments":{"session_id":"<id>","text":"<message>"}}',
+    "```",
+    'Supported methods: "list_sessions", "send_message", "start_session", "get_message", "list_models".'
+  );
+  return lines.join("\n");
 }
 
 async function pingNativeHost() {
@@ -634,6 +724,43 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         await patchState({ sessions });
       }
       sendResponse({ ok: true });
+      return;
+    }
+
+    if (message.type === "chatgpt.hud_call") {
+      const res = await callHud(message.method, message.arguments || {});
+      sendResponse(res);
+      return;
+    }
+
+    if (message.type === "popup.inject_hud_context") {
+      const hudRes = await callHud("list_sessions", { scope: "recent" });
+      if (!hudRes.ok) {
+        sendResponse({ ok: false, error: hudRes.error || "Failed to fetch Agent HUD sessions" });
+        return;
+      }
+      const text = formatHudContextPrompt(hudRes.result);
+      const sessions = Array.isArray(hudRes.result?.sessions)
+        ? hudRes.result.sessions
+        : Array.isArray(hudRes.result)
+          ? hudRes.result
+          : [];
+      const tab = await findTargetTab(message.sessionId);
+      if (tab && tab.id !== undefined) {
+        try {
+          const fillRes = await sendMessageWithAutoInject(tab.id, {
+            type: "chatgpt.command",
+            command: { action: "fill_composer", text },
+          });
+          if (fillRes?.ok) {
+            sendResponse({ ok: true, injected: true, text, sessionCount: sessions.length });
+            return;
+          }
+        } catch {
+          // Fall through so popup can copy to clipboard.
+        }
+      }
+      sendResponse({ ok: true, injected: false, text, sessionCount: sessions.length });
       return;
     }
 

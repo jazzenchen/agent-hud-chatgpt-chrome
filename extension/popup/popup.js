@@ -5,6 +5,7 @@ const eventCountEl = document.getElementById("event-count");
 const errorBannerEl = document.getElementById("error-banner");
 const sessionCountEl = document.getElementById("session-count");
 const sessionListEl = document.getElementById("session-list");
+const btnInjectHud = document.getElementById("btn-inject-hud");
 const btnFocus = document.getElementById("btn-focus");
 const btnPing = document.getElementById("btn-ping");
 const btnReconnect = document.getElementById("btn-reconnect");
@@ -126,6 +127,34 @@ async function refresh() {
     setFeedback(`Unable to read status: ${err.message || err}`);
   }
 }
+
+btnInjectHud.addEventListener("click", async () => {
+  setFeedback("Fetching Agent HUD sessions…");
+  btnInjectHud.disabled = true;
+  try {
+    const res = await chrome.runtime.sendMessage({ type: "popup.inject_hud_context" });
+    if (!res?.ok) {
+      setFeedback(res?.error || "Unable to fetch Agent HUD context.");
+      return;
+    }
+    if (res.text) {
+      try {
+        await navigator.clipboard.writeText(res.text);
+      } catch {
+        // Clipboard write is best-effort if popup loses focus.
+      }
+    }
+    if (res.injected) {
+      setFeedback(`Injected ${res.sessionCount} session(s) into composer & copied.`);
+    } else {
+      setFeedback(`Copied ${res.sessionCount} session(s) to clipboard (open ChatGPT to inject).`);
+    }
+  } catch (err) {
+    setFeedback(String(err));
+  } finally {
+    btnInjectHud.disabled = false;
+  }
+});
 
 btnFocus.addEventListener("click", async () => {
   try {

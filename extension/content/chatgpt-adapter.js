@@ -465,6 +465,8 @@
     } else if (!waiting) {
       lastWaitingCardKey = null;
     }
+
+    scanAgentHudBlocks();
   }
 
   function scheduleEvaluation() {
@@ -537,6 +539,224 @@
           data: text,
         })
       );
+    }
+  }
+
+  async function executeFillComposer(text) {
+    if (!text || typeof text !== "string") {
+      return { ok: false, session_id: currentSessionId || "", error: "Text is required" };
+    }
+    const composer = await waitForComposer(4000);
+    if (!composer) {
+      return {
+        ok: false,
+        session_id: currentSessionId || "",
+        error: "ChatGPT composer not found",
+      };
+    }
+    setComposerValue(composer, text);
+    composer.focus();
+    return { ok: true, session_id: currentSessionId || extractSessionId() || "" };
+  }
+
+  const ALLOWED_HUD_METHODS = new Set([
+    "list_sessions",
+    "send_message",
+    "start_session",
+    "get_message",
+    "list_models",
+  ]);
+
+  function parseAgentHudBlock(pre) {
+    const code = pre.querySelector("code");
+    if (!code) {
+      return null;
+    }
+    const raw = (code.textContent || "").trim();
+    if (!raw || raw.length > 16384 || !raw.startsWith("{")) {
+      return null;
+    }
+
+    const cls = (code.className || "").toLowerCase();
+    const headerText = (pre.querySelector("div, span")?.textContent || "").trim().toLowerCase();
+    const isTaggedAgentHud = cls.includes("agenthud") || headerText === "agenthud";
+
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    const method = typeof parsed.method === "string" ? parsed.method.trim() : "";
+    if (!ALLOWED_HUD_METHODS.has(method)) {
+      return null;
+    }
+    if (parsed.arguments !== undefined && (typeof parsed.arguments !== "object" || parsed.arguments === null || Array.isArray(parsed.arguments))) {
+      return null;
+    }
+    if (!isTaggedAgentHud && parsed.arguments === undefined && method !== "list_sessions" && method !== "list_models") {
+      return null;
+    }
+
+    return {
+      raw,
+      method,
+      arguments: parsed.arguments || {},
+    };
+  }
+
+  function formatHudResultForChat(method, response) {
+    const body = response?.ok
+      ? JSON.stringify(response.result ?? { ok: true }, null, 2)
+      : JSON.stringify({ ok: false, error: response?.error || "Unknown error" }, null, 2);
+    const clipped = body.length > 3200 ? `${body.slice(0, 3200)}\n... (truncated)` : body;
+    return `Agent HUD result for \`${method}\`:\n\`\`\`json\n${clipped}\n\`\`\``;
+  }
+
+  function renderAgentHudBar(pre, cmd) {
+    const bar = document.createElement("div");
+    bar.dataset.agenthudBar = "true";
+    bar.style.display = "flex";
+    bar.style.flexDirection = "column";
+    bar.style.gap = "6px";
+    bar.style.marginTop = "6px";
+    bar.style.marginBottom = "10px";
+    bar.style.padding = "8px 10px";
+    bar.style.borderRadius = "8px";
+    bar.style.border = "1px solid rgba(16, 163, 127, 0.35)";
+    bar.style.background = "rgba(16, 163, 127, 0.08)";
+    bar.style.fontFamily = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    bar.style.fontSize = "12px";
+
+    const row = document.createElement("div");
+    row.style.display = "flex";
+    row.style.alignItems = "center";
+    row.style.justifyContent = "space-between";
+    row.style.gap = "8px";
+    row.style.flexWrap = "wrap";
+
+    const label = document.createElement("span");
+    label.style.fontWeight = "600";
+    label.textContent = `Agent HUD · ${cmd.method}`;
+
+    const controls = document.createElement("div");
+    controls.style.display = "flex";
+    controls.style.alignItems = "center";
+    controls.style.gap = "6px";
+
+    const runBtn = document.createElement("button");
+    runBtn.type = "button";
+    runBtn.textContent = "Run in Agent HUD";
+    runBtn.style.padding = "4px 10px";
+    runBtn.style.borderRadius = "6px";
+    runBtn.style.border = "1px solid #10a37f";
+    runBtn.style.background = "#10a37f";
+    runBtn.style.color = "#ffffff";
+    runBtn.style.fontSize = "12px";
+    runBtn.style.fontWeight = "500";
+    runBtn.style.cursor = "pointer";
+
+    const sendBackBtn = document.createElement("button");
+    sendBackBtn.type = "button";
+    sendBackBtn.textContent = "Send result back to chat";
+    sendBackBtn.style.display = "none";
+    sendBackBtn.style.padding = "4px 10px";
+    sendBackBtn.style.borderRadius = "6px";
+    sendBackBtn.style.border = "1px solid rgba(16, 163, 127, 0.5)";
+    sendBackBtn.style.background = "transparent";
+    sendBackBtn.style.color = "inherit";
+    sendBackBtn.style.fontSize = "12px";
+    sendBackBtn.style.cursor = "pointer";
+
+    const statusPre = document.createElement("pre");
+    statusPre.style.display = "none";
+    statusPre.style.margin = "0";
+    statusPre.style.padding = "6px 8px";
+    statusPre.style.borderRadius = "6px";
+    statusPre.style.background = "rgba(0, 0, 0, 0.12)";
+    statusPre.style.fontSize = "11px";
+    statusPre.style.whiteSpace = "pre-wrap";
+    statusPre.style.wordBreak = "break-word";
+    statusPre.style.maxHeight = "180px";
+    statusPre.style.overflow = "auto";
+
+    let lastResultText = "";
+
+    runBtn.addEventListener("click", async () => {
+      const latestCmd = parseAgentHudBlock(pre) || cmd;
+      runBtn.disabled = true;
+      runBtn.textContent = "Running…";
+      statusPre.style.display = "block";
+      statusPre.textContent = `Calling ${latestCmd.method}…`;
+
+      try {
+        const res = await chrome.runtime.sendMessage({
+          type: "chatgpt.hud_call",
+          method: latestCmd.method,
+          arguments: latestCmd.arguments,
+        });
+        lastResultText = formatHudResultForChat(latestCmd.method, res);
+        if (res?.ok) {
+          const preview = JSON.stringify(res.result ?? { ok: true }, null, 2);
+          statusPre.textContent =
+            preview.length > 800 ? `${preview.slice(0, 800)}\n…` : preview;
+          runBtn.textContent = "Run again";
+        } else {
+          statusPre.textContent = `Error: ${res?.error || "Agent HUD call failed"}`;
+          runBtn.textContent = "Retry";
+        }
+        sendBackBtn.style.display = "inline-block";
+      } catch (err) {
+        statusPre.textContent = `Error: ${err?.message || String(err)}`;
+        runBtn.textContent = "Retry";
+      } finally {
+        runBtn.disabled = false;
+      }
+    });
+
+    sendBackBtn.addEventListener("click", async () => {
+      if (!lastResultText) {
+        return;
+      }
+      const filled = await executeFillComposer(lastResultText);
+      sendBackBtn.textContent = filled.ok ? "Filled in composer" : "Composer not found";
+      setTimeout(() => {
+        sendBackBtn.textContent = "Send result back to chat";
+      }, 2000);
+    });
+
+    controls.appendChild(runBtn);
+    controls.appendChild(sendBackBtn);
+    row.appendChild(label);
+    row.appendChild(controls);
+    bar.appendChild(row);
+    bar.appendChild(statusPre);
+
+    pre.insertAdjacentElement("afterend", bar);
+  }
+
+  function scanAgentHudBlocks() {
+    const nodes = getMessageNodes();
+    for (const node of nodes) {
+      if (classifyNode(node) !== "assistant") {
+        continue;
+      }
+      const pres = node.querySelectorAll("pre");
+      for (const pre of pres) {
+        if (pre.dataset.agenthudBarAttached === "true") {
+          continue;
+        }
+        const parsed = parseAgentHudBlock(pre);
+        if (!parsed) {
+          continue;
+        }
+        pre.dataset.agenthudBarAttached = "true";
+        renderAgentHudBar(pre, parsed);
+      }
     }
   }
 
@@ -638,6 +858,9 @@
 
     if (cmd.action === "send_message") {
       return await executeSendMessage(cmd.text);
+    }
+    if (cmd.action === "fill_composer") {
+      return await executeFillComposer(cmd.text);
     }
     if (cmd.action === "interrupt") {
       return await executeInterrupt();

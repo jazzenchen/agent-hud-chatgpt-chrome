@@ -83,9 +83,12 @@ node scripts/ctl.mjs start
 ## Protocol v1 & Events / 协议与事件
 
 - **Agent ID**: `custom-chatgpt` (`ChatGPT`, including Dot)
-- **Capabilities**: `{ "send": true, "start": true, "interrupt": true, "focus": true, "quota": false }`
+- **Capabilities**: `{ "send": true, "start": true, "interrupt": true, "focus": true, "quota": false, "hud_call": true }`
 - **Upstream events**: `session.created`, `session.turn.started`, `session.turn.completed`, `session.waiting`, `session.ended`
 - **Downstream commands**: `send_message`, `start_session`, `interrupt`, `focus`, `sync_quota`
+- **Reverse control (`hud_call` / `hud_result`)**:
+  - Click **Copy / Inject Agent HUD Context** in the extension popup to fetch live local sessions via `hud_call("list_sessions", { scope: "recent" })` and inject them into the ChatGPT / Dot composer.
+  - When ChatGPT outputs a fenced ```` ```agenthud ```` JSON block (`list_sessions`, `send_message`, `start_session`, `get_message`, `list_models`), a **Run in Agent HUD** confirmation bar appears beneath the block with inline output and a **Send result back to chat** button.
 
 ## Environment Variables / 环境变量
 
